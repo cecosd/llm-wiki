@@ -193,17 +193,30 @@ export function applyAssignments(list) {
   return { ok: true, slug: 'areas', title: `${n} ${n === 1 ? $t('source') : $t('sources')}`, bits: [$t('area of {0} {1} ({2})', [n, n === 1 ? $t('source') : $t('sources'), [...names].join(', ')])] };
 }
 
-/** The pages that fall into the scope: chosen areas and/or chosen topics (focus) */
-export function scopeFilter(pages, { areas = [], focus = [] } = {}) {
-  const A = new Set(areas.map(areaKey).filter(Boolean)), F = new Set(focus);
-  if (!A.size && !F.size) return null;
+// The pages that fall into the scope: chosen areas and/or chosen topics (focus) and/or picked pages.
+// picked: pages chosen one by one (the graph in "Write with the wiki"). They are taken exactly, whatever the areas,
+// with only what is needed to cite them: the chapters of a chosen book and the sources and chapters a chosen concept,
+// person or topic links to. With picked pages the areas narrow only the topics (focus), they do not add more pages.
+const CITABLE = new Set(['source', 'chapter']);
+export function scopeFilter(pages, { areas = [], focus = [], pages: picked = [] } = {}) {
+  const A = new Set(areas.map(areaKey).filter(Boolean)), F = new Set(focus), X = new Set(picked || []);
+  if (!A.size && !F.size && !X.size) return null;
   const map = areaMap(pages);
+  const bySlug = new Map(pages.map((p) => [p.slug, p]));
   let keep = null;
   if (F.size) {
     keep = new Set(F);
-    const bySlug = new Map(pages.map((p) => [p.slug, p]));
     for (const s of F) for (const l of extractLinks(bySlug.get(s)?.content || '')) keep.add(l);
     for (const p of pages) if (extractLinks(p.content).some((l) => F.has(l))) keep.add(p.slug);
   }
-  return (p) => (!A.size || A.has(areaKey(map.get(p.slug)?.area))) && (!keep || keep.has(p.slug));
+  const byArea = (p) => (!A.size || A.has(areaKey(map.get(p.slug)?.area))) && (!keep || keep.has(p.slug));
+  if (!X.size) return byArea;
+  const exact = new Set(X);
+  for (const p of pages) if (p.data.type === 'chapter' && X.has(extractLinks(String(p.data.book || ''))[0])) exact.add(p.slug);
+  for (const s of X) {
+    const p = bySlug.get(s);
+    if (!p || CITABLE.has(p.data.type)) continue;
+    for (const l of extractLinks(p.content)) if (CITABLE.has(bySlug.get(l)?.data.type)) exact.add(l);
+  }
+  return (p) => exact.has(p.slug) || (F.size > 0 && byArea(p));
 }

@@ -1546,6 +1546,7 @@ const SETTINGS_SECTIONS = [
   { id: 'data', icon: 'shield', min: 'librarian', label: $t('Data and privacy') },
   { id: 'password', icon: 'key', min: 'librarian', label: $t('Password') },
   { id: 'backup', icon: 'cloud', min: 'bookworm', label: $t('Backups') },
+  { id: 'kinds', icon: 'pen', min: 'librarian', label: $t('Kinds of text') },
   { id: 'archive', icon: 'box', min: 'librarian', label: $t('Archive for reading') },
   { id: 'tests', icon: 'check', min: 'keeper', label: $t('Tests') },
 ];
@@ -1716,9 +1717,9 @@ const TOUR_STEPS = () => [
   { sel: 'work', group: 'work', title: $t('Learn and write'), text: $t('Ask a question to get a reading path, write a text from your sources, or add an article by DOI or address.') },
   // Write with the wiki: on the screen itself, because the important choices are there (not in the archive for reading, where the screen is absent)
   ...(window.LIB_STATIC ? [] : [
-    { sel: 'write-kind', route: '#/write', title: $t('Write with the wiki'), text: $t('Choose the kind of text: a scientific article, an essay, popular science, a literature review or fiction. Then write the topic or the question.') },
-    { sel: 'write-who', route: '#/write', title: $t('Who writes, and how freely'), text: $t('The quick draft arranges a text of any kind without {ai}. Light, Medium and Powerful let {ai} write; then you also choose the length and the creativity, from 1 (strict) to 5 (bold). Creativity changes the style and the interpretation: the facts and the citations always come only from your sources.') },
-    { sel: 'write-blank', route: '#/write', title: $t('Your own text'), text: $t('“Blank document” opens an empty text that you write yourself. In the editor, click the title to change it; in “Preview”, point at a paragraph to change it, rewrite it with {ai} or add a new one after it. The card “Help from {ai}” shows which areas and topics are used, and you can change them.') },
+    { sel: 'write-kind', route: '#/write/new', title: $t('Write with the wiki'), text: $t('A new text starts with its kind: a scientific article, an essay, popular science, a literature review, fiction or one of your own kinds (Settings → Kinds of text).') },
+    { sel: 'write-steps', route: '#/write/new', title: $t('Step by step'), text: $t('Then the topic, what the text rests on (areas, topics and pages you pick in a graph) and last who writes it, its length, the creativity from 1 (strict) to 5 (bold) and a few sentences of yours for the tone. The facts and the citations always come only from your sources.') },
+    { sel: 'write-blank', route: '#/write/new', title: $t('Your own text'), text: $t('“Blank document” asks only for a title and a file name and opens an empty text that you write yourself. In the editor the outline of the headings is on the left, every change is saved by itself, and the round button “Help from {ai}” at the bottom right opens the help on the right.') },
   ]),
   { sel: 'lib', title: $t('Library'), text: $t('The index of everything, the log of what the AI changed, the link map and the areas of knowledge.') },
   { sel: 'cols', title: $t('Collections'), text: $t('Pages grouped by type, by tag, or in lists you build yourself. The plus sign makes a new one.') },
@@ -2251,8 +2252,23 @@ const CREATIVITY = [
   { n: 5, label: $t('Bold'), hint: $t('An original, daring text with a strong voice and play with form. Hypotheses presented as its own reading.') },
 ];
 const CREATIVITY_DEFAULT = { article: 2, essay: 3, popular: 3, review: 1, story: 4 };
-const genreOk = (g) => (GENRE_LIST.some((x) => x.id === g) ? g : 'article');
-const creativityFor = (g) => { const n = Number(store.get('writecreat:' + g, '')); return n >= 1 && n <= 5 ? n : CREATIVITY_DEFAULT[g] || 2; };
+// The person's own kinds of text ("Settings → Kinds of text", scripts/text-types.js): ids "u-...", each rests on a built-in base
+const kinds = Vue.reactive({ custom: [], loaded: false });
+let kindsLoading = null;
+function loadKinds(force = false) {
+  if (kindsLoading && !force) return kindsLoading;
+  kindsLoading = fetch('/api/text-types').then((r) => (r.ok ? r.json() : [])).catch(() => []).then((list) => { kinds.custom = Array.isArray(list) ? list : []; kinds.loaded = true; });
+  return kindsLoading;
+}
+const isOwnKind = (g) => /^u-[a-z0-9][a-z0-9-]*$/.test(String(g));
+const allKinds = () => [
+  ...GENRE_LIST.map((g) => ({ ...g, base: g.id })),
+  ...kinds.custom.map((c) => ({ id: c.id, label: c.name, hint: c.hint || $t('Your own kind of text. It rests on: {0}.', [GENRE_LIST.find((g) => g.id === c.base)?.label || c.base]), ph: c.placeholder || $t('The topic or the question of the text'), base: c.base, own: true, creativity: c.creativity })),
+];
+const kindOf = (g) => allKinds().find((x) => x.id === g) || null;
+const baseKind = (g) => kindOf(g)?.base || 'article';
+const genreOk = (g) => (GENRE_LIST.some((x) => x.id === g) || isOwnKind(g) ? g : 'article');
+const creativityFor = (g) => { const n = Number(store.get('writecreat:' + g, '')); return n >= 1 && n <= 5 ? n : kindOf(g)?.creativity || CREATIVITY_DEFAULT[baseKind(g)] || 2; };
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordCount = (s) => (String(s).match(/[\p{L}\p{N}]+/gu) || []).length;
 // How many different works the text cites (author + year in parentheses): only for the cost estimate of the review
@@ -2292,21 +2308,345 @@ function splitBlocks(md, bibRe) {
   });
 }
 
+// Latin file names, as the server makes them (latin in scripts/write.js): only to show the name in advance
+const LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sht', ъ: 'a', ь: '', ю: 'iu', я: 'ia' };
+const toLatin = (s) => [...String(s).toLowerCase()].map((c) => (c in LATIN ? LATIN[c] : c)).join('').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const KIND_ICON = { article: 'paper', essay: 'pen', popular: 'bulb', review: 'scale', story: 'book' };
+const kindIcon = (k) => (k?.own ? 'sparkle' : KIND_ICON[k?.id] || 'file');
+const writeLevelOf = () => store.get('writelevel', 'local');
+
+// ---------- The graph for choosing what goes into a text ----------
+// The whole map of the library would be thousands of points: here are shown at most PICK_LIMIT, the best for the topic in the
+// chosen areas, plus everything chosen and everything found by the search. A click on a point includes it in the text or leaves it out.
+let graphCache = null; // the graph changes rarely: it is loaded once while the page is open
+const loadGraph = () => (graphCache ||= fetch('/api/graph').then((r) => (r.ok ? r.json() : { nodes: [], edges: [] })).catch(() => { graphCache = null; return { nodes: [], edges: [] }; }));
+const foldText = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+const PICK_LIMIT = 140;
+const PICK_SKIP = new Set(['index', 'log', 'overview']);
+
+const PickGraph = defineComponent({
+  template: '#tpl-pick-graph',
+  props: { modelValue: { type: Array, default: () => [] }, pages: Array, areas: { type: Array, default: () => [] }, q: String },
+  emits: ['update:modelValue'],
+  data: () => ({ ...shared, graph: null, find: '', hover: null, loaded: false }),
+  computed: {
+    bySlug() { return new Map((this.pages || []).map((p) => [p.slug, p])); },
+    chosen() { return new Set(this.modelValue); },
+    near() { // the neighbours of every page, from the links between them
+      const m = new Map();
+      for (const [a, b] of this.graph?.edges || []) { (m.get(a) || m.set(a, new Set()).get(a)).add(b); (m.get(b) || m.set(b, new Set()).get(b)).add(a); }
+      return m;
+    },
+    terms() { return [...new Set(foldText(this.q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4).map((w) => w.slice(0, 6)))]; },
+    found() {
+      const f = foldText(this.find).trim();
+      if (f.length < 2) return [];
+      const out = [];
+      for (const p of this.pages || []) {
+        if (PICK_SKIP.has(p.slug)) continue;
+        if (foldText([p.title, ...(p.aliases || [])].join(' ')).includes(f)) out.push(p);
+        if (out.length >= 40) break;
+      }
+      return out;
+    },
+    // the pages of the chosen areas (all of them without a choice); chapters only when they are chosen or found, there are too many
+    candidates() {
+      const A = new Set(this.areas || []);
+      return (this.graph?.nodes || []).filter((n) => !PICK_SKIP.has(n.id) && n.type !== 'chapter' && (!A.size || A.has(this.bySlug.get(n.id)?.area)));
+    },
+    visible() {
+      const score = (n) => { const t = foldText(n.title); return n.degree + this.terms.filter((w) => t.includes(w)).length * 25; };
+      const list = [...this.candidates].sort((a, b) => score(b) - score(a)).slice(0, PICK_LIMIT);
+      const ids = new Set(list.map((n) => n.id)), byId = new Map((this.graph?.nodes || []).map((n) => [n.id, n]));
+      for (const s of [...this.modelValue, ...this.found.slice(0, 25).map((p) => p.slug)]) if (!ids.has(s) && byId.has(s)) { ids.add(s); list.push(byId.get(s)); }
+      return list;
+    },
+    suggestions() { return this.visible.filter((n) => !this.chosen.has(n.id)).slice(0, 12).map((n) => this.bySlug.get(n.id)).filter(Boolean); },
+    chosenPages() { return this.modelValue.map((s) => this.bySlug.get(s) || { slug: s, title: s, type: 'other', missing: true }); },
+    listShown() { return this.find.trim().length >= 2 ? this.found : this.suggestions; },
+  },
+  watch: {
+    visible() { this.build(); },
+    modelValue() { this.draw(); },
+  },
+  async mounted() {
+    this.view = { x: 0, y: 0, k: 1 }; this.pos = new Map(); this.nodes = []; this.edges = [];
+    this.setup();
+    this.graph = Vue.markRaw(await loadGraph());
+    this.loaded = true;
+  },
+  beforeUnmount() { cancelAnimationFrame(this.raf); this.ro?.disconnect(); },
+  methods: {
+    toggle(slug) {
+      const s = new Set(this.modelValue); s.has(slug) ? s.delete(slug) : s.add(slug);
+      this.$emit('update:modelValue', [...s]);
+    },
+    clear() { this.$emit('update:modelValue', []); },
+    // the neighbours of the chosen pages that are on the screen
+    addNear() {
+      const s = new Set(this.modelValue), on = new Set(this.visible.map((n) => n.id));
+      for (const c of this.modelValue) for (const n of this.near.get(c) || []) if (on.has(n)) s.add(n);
+      this.$emit('update:modelValue', [...s]);
+    },
+    build() {
+      const nodes = this.visible.map((n, i) => {
+        const o = this.pos.get(n.id), a = (i / Math.max(1, this.visible.length)) * Math.PI * 2;
+        const node = { id: n.id, title: n.title, type: n.type, degree: n.degree, x: o?.x ?? Math.cos(a) * 180 + Math.random() * 20, y: o?.y ?? Math.sin(a) * 180 + Math.random() * 20, vx: 0, vy: 0, r: 4 + Math.sqrt(n.degree) * 2.2 };
+        this.pos.set(n.id, node);
+        return node;
+      });
+      const idx = new Map(nodes.map((n) => [n.id, n]));
+      this.nodes = nodes;
+      this.edges = (this.graph?.edges || []).map(([a, b]) => [idx.get(a), idx.get(b)]).filter(([a, b]) => a && b);
+      this.labels = new Set([...nodes].sort((a, b) => b.degree - a.degree).slice(0, 14).map((n) => n.id));
+      this.autoFit = !this.touched; this.alpha = 0.9;
+      this.tick();
+    },
+    setup() {
+      const c = this.$refs.canvas;
+      const resize = () => {
+        const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+        c.width = r.width * dpr; c.height = r.height * dpr; this.dpr = dpr; this.w = r.width; this.hgt = r.height; this.draw();
+      };
+      this.ro = new ResizeObserver(resize); this.ro.observe(c);
+      const toWorld = (ev) => { const r = c.getBoundingClientRect(); return { sx: ev.clientX - r.left, sy: ev.clientY - r.top, x: (ev.clientX - r.left - this.w / 2 - this.view.x) / this.view.k, y: (ev.clientY - r.top - this.hgt / 2 - this.view.y) / this.view.k }; };
+      const pick = (p) => this.nodes.find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < (n.r + 5) ** 2);
+      let drag = null, moved = false;
+      c.addEventListener('pointerdown', (ev) => {
+        const p = toWorld(ev), n = pick(p); moved = false; this.touched = true; this.autoFit = false;
+        drag = n ? { node: n, x0: ev.clientX, y0: ev.clientY } : { pan: true, x0: ev.clientX - this.view.x, y0: ev.clientY - this.view.y };
+        c.setPointerCapture(ev.pointerId);
+      });
+      c.addEventListener('pointermove', (ev) => {
+        const p = toWorld(ev);
+        if (drag?.node) {
+          if (Math.abs(ev.clientX - drag.x0) + Math.abs(ev.clientY - drag.y0) > 4) moved = true;
+          if (moved) { drag.node.x = p.x; drag.node.y = p.y; drag.node.fixed = true; this.alpha = Math.max(this.alpha, 0.3); this.tick(); }
+        } else if (drag?.pan) { this.view.x = ev.clientX - drag.x0; this.view.y = ev.clientY - drag.y0; moved = true; this.draw(); }
+        else { const n = pick(p); this.hover = n ? { title: n.title, type: n.type, x: p.sx, y: p.sy, id: n.id } : null; c.style.cursor = n ? 'pointer' : ''; this.draw(); }
+      });
+      c.addEventListener('pointerup', () => {
+        if (drag?.node) { drag.node.fixed = false; if (!moved) this.toggle(drag.node.id); }
+        drag = null;
+      });
+      c.addEventListener('pointerleave', () => { if (this.hover) { this.hover = null; this.draw(); } });
+      c.addEventListener('wheel', (ev) => {
+        ev.preventDefault(); this.touched = true; this.autoFit = false;
+        const k = Math.min(4, Math.max(0.2, this.view.k * Math.exp(-ev.deltaY * 0.0015)));
+        const r = c.getBoundingClientRect(), mx = ev.clientX - r.left - this.w / 2, my = ev.clientY - r.top - this.hgt / 2;
+        this.view.x = mx - (mx - this.view.x) * (k / this.view.k); this.view.y = my - (my - this.view.y) * (k / this.view.k); this.view.k = k; this.draw();
+      }, { passive: false });
+    },
+    tick() {
+      cancelAnimationFrame(this.raf);
+      const step = () => {
+        const N = this.nodes, a = this.alpha;
+        for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+          const p = N[i], q = N[j]; let dx = q.x - p.x, dy = q.y - p.y; const d2 = dx * dx + dy * dy || 0.01, d = Math.sqrt(d2), f = (1800 / d2) * a;
+          dx /= d; dy /= d; p.vx -= dx * f; p.vy -= dy * f; q.vx += dx * f; q.vy += dy * f;
+        }
+        for (const [p, q] of this.edges) {
+          const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1, f = (d - 90) * 0.02 * a;
+          p.vx += (dx / d) * f; p.vy += (dy / d) * f; q.vx -= (dx / d) * f; q.vy -= (dy / d) * f;
+        }
+        for (const n of N) { n.vx -= n.x * 0.006 * a; n.vy -= n.y * 0.006 * a; if (!n.fixed) { n.x += n.vx; n.y += n.vy; } n.vx *= 0.6; n.vy *= 0.6; }
+        this.alpha *= 0.975;
+        if (this.autoFit) this.fit();
+        this.draw();
+        if (this.alpha > 0.02) this.raf = requestAnimationFrame(step); else this.autoFit = false;
+      };
+      this.raf = requestAnimationFrame(step);
+    },
+    fit() {
+      if (!this.nodes.length || !this.w) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const n of this.nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r + 14); }
+      const k = Math.min(2, (this.w - 60) / Math.max(1, x1 - x0), (this.hgt - 90) / Math.max(1, y1 - y0));
+      this.view.k = Math.max(0.2, k); this.view.x = -((x0 + x1) / 2) * this.view.k; this.view.y = -((y0 + y1) / 2) * this.view.k + 12;
+    },
+    draw() {
+      const c = this.$refs.canvas; if (!c || !this.w) return;
+      const ctx = c.getContext('2d'), dark = document.documentElement.classList.contains('dark'), k = this.view.k;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); ctx.clearRect(0, 0, this.w, this.hgt);
+      ctx.translate(this.w / 2 + this.view.x, this.hgt / 2 + this.view.y); ctx.scale(k, k);
+      const ch = this.chosen, hid = this.hover?.id;
+      for (const [p, q] of this.edges) {
+        const on = ch.has(p.id) && ch.has(q.id), lit = hid && (p.id === hid || q.id === hid);
+        ctx.strokeStyle = on ? (dark ? 'rgba(177,211,198,.7)' : 'rgba(47,111,98,.55)') : lit ? (dark ? 'rgba(255,255,255,.35)' : 'rgba(38,35,30,.35)') : dark ? 'rgba(255,255,255,.07)' : 'rgba(38,35,30,.08)';
+        ctx.lineWidth = (on || lit ? 1.6 : 1) / k; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      }
+      for (const n of this.nodes) {
+        const on = ch.has(n.id);
+        ctx.globalAlpha = on || !ch.size ? 1 : 0.55;
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r + (on ? 2 : 0), 0, Math.PI * 2);
+        ctx.fillStyle = on ? (dark ? '#8fc4b2' : '#2f6f62') : (TYPES[n.type]?.hex || '#9a9488'); ctx.fill();
+        if (on) { ctx.lineWidth = 3 / k; ctx.strokeStyle = dark ? 'rgba(143,196,178,.35)' : 'rgba(47,111,98,.25)'; ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 6, 0, Math.PI * 2); ctx.stroke(); }
+        if (on || n.id === hid || this.labels?.has(n.id) || k > 1.6) {
+          ctx.globalAlpha = on || n.id === hid ? 1 : 0.75;
+          ctx.font = `${on ? 600 : 400} ${11 / Math.max(0.6, k)}px Inter, system-ui, sans-serif`; ctx.fillStyle = dark ? '#ece7dc' : '#26231e'; ctx.textAlign = 'center';
+          ctx.fillText(String(n.title).slice(0, 34), n.x, n.y + n.r + 12 / Math.max(0.6, k));
+        }
+        ctx.globalAlpha = 1;
+      }
+    },
+  },
+});
+
+// ---------- A new text: the kind, the topic, what goes in, how it is written ----------
+const WriteNew = defineComponent({
+  template: '#tpl-write-new',
+  props: { pages: Array },
+  emits: ['toast'],
+  data: () => {
+    const genre = genreOk(store.get('writegenre', 'article'));
+    return {
+      ...shared, LEVELS, hints: WRITE_HINTS, CREATIVITY, scope, kinds,
+      step: 1, maxStep: 1, blank: false, genre, creativity: creativityFor(genre),
+      topic: '', title: '', fileName: '', picked: [],
+      level: writeLevelOf(), length: store.get('writelength', 'medium'), voice: store.get('writevoice', ''),
+      loading: false, waited: 0, error: '', blankBusy: false,
+    };
+  },
+  computed: {
+    kindList() { return allKinds(); },
+    kind() { return kindOf(this.genre) || GENRE_LIST[0]; },
+    isStory() { return baseKind(this.genre) === 'story'; },
+    steps() {
+      return this.blank
+        ? [{ n: 1, label: $t('Kind of text') }, { n: 2, label: $t('Name') }]
+        : [{ n: 1, label: $t('Kind of text') }, { n: 2, label: $t('Topic') }, { n: 3, label: $t('What goes in') }, { n: 4, label: $t('Volume and style') }];
+    },
+    stepTitle() {
+      if (this.step === 1) return $t('What do you want to write?');
+      if (this.blank) return $t('Name the document');
+      return [, , $t('What is the topic?'), $t('What should the text rest on?'), $t('How should it be written?')][this.step];
+    },
+    creatInfo() { return CREATIVITY[this.creativity - 1] || CREATIVITY[1]; },
+    autoFile() { return `${todayIso()}-${toLatin(this.title) || 'tekst'}`; },
+    fileShown() { return toLatin(this.fileName) || this.autoFile; },
+    scopeLine() {
+      const n = this.picked.length, a = scope.areas.length, t = scope.focus.length;
+      if (n) return $t('{ai} will use exactly the {0} chosen pages, with their chapters and sources.', [n]) + (t ? ' ' + $t('And the {0} chosen topics with the pages around them.', [t]) : '');
+      if (a || t) return $t('{ai} will use the chosen areas and topics. To narrow it further, choose pages in the graph.');
+      return $t('Nothing is chosen: {ai} looks in the whole library. In a big library choose areas, topics or pages, otherwise the text spreads too thin.');
+    },
+    langNote() {
+      if (!I18N.contentLang || I18N.contentLang === I18N.lang) return '';
+      const name = (code) => I18N.locales.find((l) => l.code === code)?.name || code;
+      return $t('The article will be in {0}, the language of the library. The interface is in {1}. To make them the same, choose the language in the sidebar language menu.', [name(I18N.contentLang), name(I18N.lang)]);
+    },
+    scopeAll() { return { ...scopeBody(), pages: [...this.picked] }; },
+  },
+  watch: {
+    genre(g) { store.set('writegenre', g); this.creativity = creativityFor(g); },
+  },
+  created() { loadKinds(); },
+  beforeUnmount() { this.cancel(); },
+  methods: {
+    levelLabel(id) { return LEVELS.find((l) => l.id === id)?.label || id; },
+    kindIcon,
+    go(n) { if (n <= this.maxStep) this.step = n; this.focusStep(); },
+    next() { this.step = Math.min(this.steps.length, this.step + 1); this.maxStep = Math.max(this.maxStep, this.step); this.focusStep(); },
+    back() { if (this.step > 1) this.step--; },
+    focusStep() { this.$nextTick(() => { this.$el.querySelector?.('[data-step-focus]')?.focus(); window.scrollTo({ top: 0, behavior: 'smooth' }); }); },
+    pickKind(id) { this.genre = id; this.blank = false; this.maxStep = 1; this.next(); },
+    pickBlank() { this.blank = true; this.maxStep = 1; this.next(); },
+    setLevel(id) { this.level = id; store.set('writelevel', id); },
+    setLength(k) { this.length = k; store.set('writelength', k); },
+    setCreativity(n) { this.creativity = n; store.set('writecreat:' + this.genre, String(n)); },
+    saveVoice() { store.set('writevoice', this.voice); },
+    cancel() { const ac = this.ac; this.ac = null; clearInterval(this.timer); ac?.abort(); this.loading = false; },
+    async create() {
+      const topic = this.topic.trim(); if (topic.length < 4 || this.loading) return;
+      const ai = this.level !== 'local';
+      if (ai && !(await this.$root.confirmClaude({ kind: 'write', topic, level: this.level, length: this.length, ...this.scopeAll }))) return;
+      this.cancel(); this.error = ''; this.loading = true; this.waited = 0;
+      const ac = new AbortController(); this.ac = ac;
+      this.timer = setInterval(() => { this.waited++; }, 1000);
+      let out = null, err = '';
+      const voice = ai ? this.voice : '';
+      try {
+        const r = await api('/api/write', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ac.signal,
+          body: JSON.stringify({ topic, genre: this.genre, creativity: this.creativity, level: this.level, length: this.length, voice, ...this.scopeAll }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || $t('The server is not responding'));
+        out = d;
+      } catch (e) { err = e.name === 'AbortError' ? '' : (e.message || $t('Error')); }
+      if (this.ac !== ac) return;
+      clearInterval(this.timer); this.ac = null; this.loading = false;
+      if (err) { this.error = err; return; } // what was written stays in the fields
+      if (!out) return;
+      store.set('writewarn:' + out.id, JSON.stringify(out.warnings || []));
+      this.$emit('toast', { text: $t('Saved to {0}', [out.path]) });
+      location.hash = '#/write/' + out.id;
+    },
+    // A blank document: the person writes alone; the title and, if given, the file name come from step 2
+    async createBlank() {
+      if (this.blankBusy || !this.title.trim()) return;
+      this.blankBusy = true; this.error = '';
+      try {
+        const r = await api('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: this.title.trim(), name: this.fileName.trim(), genre: this.genre, ...scopeBody() }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.id) throw new Error(d.error || $t('I could not'));
+        store.set('writeblank:' + d.id, '1');
+        location.hash = '#/write/' + d.id;
+      } catch (e) { this.error = e.message || $t('Error'); }
+      this.blankBusy = false;
+    },
+  },
+});
+
+// ---------- Settings → Kinds of text: the person's own kinds ----------
+const TextTypesSettings = defineComponent({
+  template: '#tpl-text-types',
+  data: () => ({ ...shared, kinds, GENRE_LIST, CREATIVITY, form: null, busy: false, error: '', note: '' }),
+  created() { loadKinds(true); },
+  methods: {
+    baseLabel(b) { return GENRE_LIST.find((g) => g.id === b)?.label || b; },
+    add(base = 'essay') {
+      const g = GENRE_LIST.find((x) => x.id === base);
+      this.form = { id: '', name: '', hint: '', placeholder: '', base, structure: '', strict: false, style: '', creativity: null };
+      this.error = ''; this.note = ''; if (g && base !== 'essay') this.form.hint = g.hint;
+      this.$nextTick(() => this.$el.querySelector?.('#tt-name')?.focus());
+    },
+    edit(t) { this.form = { ...t }; this.error = ''; this.note = ''; this.$nextTick(() => this.$el.querySelector?.('#tt-name')?.focus()); },
+    async save() {
+      if (!this.form || this.busy) return;
+      this.busy = true; this.error = '';
+      try {
+        const r = await api('/api/text-types', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(this.form) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(d.error || $t('I could not save it'));
+        await loadKinds(true);
+        this.note = $t('“{0}” is saved. It is now among the kinds of text in “Write with the wiki”.', [d.type.name]); this.form = null;
+      } catch (e) { this.error = e.message || $t('Error'); }
+      this.busy = false;
+    },
+    async remove(t) {
+      if (!confirm($t('Delete the kind of text “{0}”? The texts already written with it stay; they open as a scientific article.', [t.name]))) return;
+      const r = await api('/api/text-types/' + encodeURIComponent(t.id), { method: 'DELETE' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { this.error = d.error || $t('I could not'); return; }
+      if (this.form?.id === t.id) this.form = null;
+      await loadKinds(true);
+    },
+  },
+});
+
 const WriteView = defineComponent({
   template: '#tpl-write',
   props: { id: String, pages: Array },
   emits: ['toast'],
   data: () => {
-    const genre = genreOk(store.get('writegenre', 'article'));
-    const lvl = store.get('writelevel', 'local');
+    const lvl = writeLevelOf();
     return {
-      ...shared, LEVELS, hints: WRITE_HINTS, GENRE_LIST, CREATIVITY, scope,
-      genre, creativity: creativityFor(genre),
-      topic: '', level: lvl, length: store.get('writelength', 'medium'), voice: store.get('writevoice', ''),
-      loading: false, waited: 0, error: '', drafts: [], filter: '', blankBusy: false,
-      doc: null, body: '', saved: '', savedMeta: '', mode: 'preview', saving: false, loadError: false, warnings: [], bibHeads: [],
+      ...shared, LEVELS, hints: WRITE_HINTS, CREATIVITY, scope, kinds,
+      drafts: [], filter: '', listLoaded: false,
+      doc: null, body: '', saved: '', savedMeta: '', mode: 'preview', saving: false, saveError: '', loadError: false, warnings: [], bibHeads: [],
+      picked: [], pickOpen: false, outlineOpen: store.get('write:outline', '1') !== '0', activeHead: null, fileEdit: null,
       // the help of the model in the editor: kind, creativity and level apply to continuing and to paragraphs
-      ed: { genre: 'article', creativity: 2, level: store.get('writeedlevel', lvl === 'local' ? 'medium' : lvl), open: store.get('write:aiopen', '1') !== '0' },
+      ed: { genre: 'article', creativity: 2, level: store.get('writeedlevel', lvl === 'local' ? 'medium' : lvl), open: store.get('write:aiopen', '0') === '1' },
       undoStack: [], flash: null, hover: -1, active: -1, titleEdit: null,
       blk: { open: '', text: '', instruction: '', words: 150, own: true, busy: false, waited: 0, error: '' },
       cont: { instruction: '', words: 600, busy: false, waited: 0, error: '', note: '' },
@@ -2315,21 +2655,15 @@ const WriteView = defineComponent({
     };
   },
   computed: {
-    levels() { return this.genre === 'article' ? LEVELS : LEVELS.filter((l) => l.id !== 'local'); },
     aiLevels() { return LEVELS.filter((l) => l.id !== 'local'); },
-    genreInfo() { return GENRE_LIST.find((g) => g.id === this.genre) || GENRE_LIST[0]; },
-    creatInfo() { return CREATIVITY[this.creativity - 1] || CREATIVITY[1]; },
+    kindList() { return allKinds(); },
+    isStory() { return baseKind(this.ed.genre) === 'story'; },
     edCreatInfo() { return CREATIVITY[this.ed.creativity - 1] || CREATIVITY[1]; },
-    metaKey() { return JSON.stringify([this.ed.genre, this.ed.creativity, [...scope.areas].sort(), [...scope.focus].sort(), this.doc?.cites || []]); },
+    scopeAll() { return { ...scopeBody(), pages: [...this.picked] }; },
+    metaKey() { return JSON.stringify([this.ed.genre, this.ed.creativity, [...scope.areas].sort(), [...scope.focus].sort(), [...this.picked].sort(), this.doc?.cites || []]); },
     dirty() { return !!this.doc && (this.body !== this.saved || this.metaKey !== this.savedMeta); },
     busyAny() { return this.blk.busy || this.cont.busy || this.rev.busy; },
     reviewHtml() { return this.rev.report ? renderMarkdown(this.rev.report, new Set(), new Map(), {}) : ''; },
-    // The article is in the language of the library (contentLang), not in the language of the interface: with a mismatch it says so in advance
-    langNote() {
-      if (!I18N.contentLang || I18N.contentLang === I18N.lang) return '';
-      const name = (code) => I18N.locales.find((l) => l.code === code)?.name || code;
-      return $t('The article will be in {0}, the language of the library. The interface is in {1}. To make them the same, choose the language in the sidebar language menu.', [name(I18N.contentLang), name(I18N.lang)]);
-    },
     docTitle() { return this.body.match(/^#\s+(.+)$/m)?.[1]?.trim() || this.doc?.title || ''; },
     wordsN() { return wordCount(this.body); },
     bibRe() {
@@ -2342,40 +2676,60 @@ const WriteView = defineComponent({
     },
     shownBlocks() { return this.blocks.filter((b) => !b.title).map((b) => ({ ...b, html: renderMarkdown(b.text, new Set(), new Map(), {}) })); },
     titleBlock() { return this.blocks.find((b) => b.title) || null; },
+    // The structure of the text, as in the navigation pane of Word or Google Docs: the title and the ## to #### headings
+    outline() {
+      const out = [{ key: 'title', i: null, level: 1, text: this.docTitle || $t('Untitled text'), start: 0 }];
+      for (const b of this.blocks) {
+        if (!b.heading || b.title) continue;
+        const m = b.text.match(/^(#{2,4})\s+(.+)$/);
+        if (m) out.push({ key: 'h' + b.start, i: b.i, level: m[1].length, text: m[2].replace(/[*_`]/g, '').trim(), start: b.start });
+      }
+      return out;
+    },
     // The suggested topics follow what is being worked on at the moment
     scopeQ() { return (this.blk.instruction || this.cont.instruction || this.rev.instruction || this.docTitle).slice(0, 300); },
     citedPages() {
       const by = new Map((this.pages || []).map((p) => [p.slug, p]));
       return (this.doc?.cites || []).map((s) => ({ slug: s, title: by.get(s)?.title || s, missing: !by.has(s) }));
     },
+    pickedPages() {
+      const by = new Map((this.pages || []).map((p) => [p.slug, p]));
+      return this.picked.map((s) => ({ slug: s, title: by.get(s)?.title || s, type: by.get(s)?.type || 'other', missing: !by.has(s) }));
+    },
+    saveState() {
+      if (this.saveError) return { icon: 'alert', cls: 'bg-clay-100 text-clay-500 dark:bg-clay-500/15', text: $t('Not saved'), title: this.saveError };
+      if (this.saving || this.dirty) return { icon: 'spinner', spin: true, cls: 'text-muted dark:text-night-muted', text: $t('Saving…'), title: '' };
+      return { icon: 'check', cls: 'text-muted dark:text-night-muted', text: $t('Saved') + (this.doc?.updated ? ' · ' + relDate(this.doc.updated) : ''), title: $t('Every change is saved by itself.') };
+    },
   },
   watch: {
     id: { immediate: true, handler(id) { id ? this.load() : this.loadList(); } },
     filter() { clearTimeout(this.ft); this.ft = setTimeout(() => this.loadList(), 250); },
-    genre(g) {
-      store.set('writegenre', g); this.creativity = creativityFor(g);
-    },
+    // Saving by itself after every change (a short pause, so that every key is not a request)
+    body() { this.scheduleSave(); },
+    metaKey() { this.scheduleSave(); },
+    mode() { this.$nextTick(() => this.onScroll()); },
   },
+  created() { loadKinds(); },
   mounted() {
-    this.onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && this.id) { e.preventDefault(); if (this.dirty) this.save(); } };
-    this.onLeave = (e) => { if (this.dirty) { e.preventDefault(); e.returnValue = ''; } };
-    window.addEventListener('keydown', this.onKey); window.addEventListener('beforeunload', this.onLeave);
+    this.onKey = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && this.id) { e.preventDefault(); this.saveNow(); } };
+    this.onLeave = (e) => { if (this.dirty) { this.save(true); e.preventDefault(); e.returnValue = ''; } };
+    this.onScrollRaf = () => { cancelAnimationFrame(this.scrollRaf); this.scrollRaf = requestAnimationFrame(() => this.onScroll()); };
+    window.addEventListener('keydown', this.onKey); window.addEventListener('beforeunload', this.onLeave); window.addEventListener('scroll', this.onScrollRaf, { passive: true });
   },
   beforeUnmount() {
-    window.removeEventListener('keydown', this.onKey); window.removeEventListener('beforeunload', this.onLeave);
-    this.cancel(); this.cancelCont(); this.cancelBlock(); this.cancelRev(); clearTimeout(this.ft); clearTimeout(this.flashT);
+    window.removeEventListener('keydown', this.onKey); window.removeEventListener('beforeunload', this.onLeave); window.removeEventListener('scroll', this.onScrollRaf);
+    this.cancelCont(); this.cancelBlock(); this.cancelRev(); clearTimeout(this.ft); clearTimeout(this.flashT); clearTimeout(this.saveT);
     if (this.dirty) this.save(true); // we do not lose what was written when leaving the page
   },
   methods: {
     levelLabel(id) { return LEVELS.find((l) => l.id === id)?.label || id; },
     modeLabel(m) { return m === 'local' ? $t('Quick draft') : m === 'blank' ? $t('Own text') : `${AI.name} · ${this.levelLabel(m)}`; },
-    genreLabel(g) { return (GENRE_LIST.find((x) => x.id === g) || GENRE_LIST[0]).label; },
-    setLevel(id) { this.level = id; store.set('writelevel', id); },
-    setLength(k) { this.length = k; store.set('writelength', k); },
-    setCreativity(n) { this.creativity = n; store.set('writecreat:' + this.genre, String(n)); },
+    genreLabel(g) { return kindOf(g)?.label || (isOwnKind(g) ? $t('Own kind of text') : GENRE_LIST[0].label); },
+    kindIcon(g) { return kindIcon(kindOf(g)); },
     setEdLevel(id) { this.ed.level = id; store.set('writeedlevel', id); },
     toggleHelp() { this.ed.open = !this.ed.open; store.set('write:aiopen', this.ed.open ? '1' : '0'); },
-    saveVoice() { store.set('writevoice', this.voice); },
+    toggleOutline() { this.outlineOpen = !this.outlineOpen; store.set('write:outline', this.outlineOpen ? '1' : '0'); },
     async removeDraft(d) {
       if (!confirm($t('Delete “{0}”?\n\nThe file is moved to drafts/.trash/ and can be brought back from there.', [d.title]))) return;
       try {
@@ -2386,51 +2740,41 @@ const WriteView = defineComponent({
     },
     async loadList() {
       try { this.drafts = await (await fetch('/api/drafts?q=' + encodeURIComponent(this.filter.trim()))).json(); } catch { this.drafts = []; }
+      this.listLoaded = true;
     },
-    cancel() { const ac = this.ac; this.ac = null; clearInterval(this.timer); ac?.abort(); this.loading = false; },
-    async create() {
-      const topic = this.topic.trim(); if (topic.length < 4 || this.loading) return;
-      const ai = this.level !== 'local';
-      if (ai && !(await this.$root.confirmClaude({ kind: 'write', topic, level: this.level, length: this.length, ...scopeBody() }))) return;
-      this.cancel(); this.error = ''; this.loading = true; this.waited = 0;
-      const ac = new AbortController(); this.ac = ac;
-      this.timer = setInterval(() => { this.waited++; }, 1000);
-      let out = null, err = '';
-      const voice = ai ? this.voice : '';
-      if (ai) { this.topic = ''; this.voice = ''; this.saveVoice(); } // sent: the title and the example text are cleared
-      try {
-        const r = await api('/api/write', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ac.signal,
-          body: JSON.stringify({ topic, genre: this.genre, creativity: this.creativity, level: this.level, length: this.length, voice, ...scopeBody() }) });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || $t('The server is not responding'));
-        out = d;
-      } catch (e) { err = e.name === 'AbortError' ? '' : (e.message || $t('Error')); }
-      if (this.ac !== ac) return;
-      clearInterval(this.timer); this.ac = null; this.loading = false;
-      if (err) { // failed: we return what was written, so that it is not lost
-        this.error = err;
-        if (!this.topic) this.topic = topic;
-        if (!this.voice && voice) { this.voice = voice; this.saveVoice(); }
+    // "Back": what was written is saved first, then the list of the texts opens
+    async goBack() {
+      clearTimeout(this.saveT);
+      if (this.dirty) { await this.save(true); if (this.saveError && !confirm($t('The last changes could not be saved: {0}\n\nLeave anyway?', [this.saveError]))) return; }
+      location.hash = '#/write';
+    },
+    // The outline: a click goes to the heading (in "Editing" the cursor goes to its line)
+    jumpTo(h) {
+      if (this.mode === 'edit') {
+        const t = this.$refs.raw; if (!t) return;
+        const line = this.body.slice(0, h.start).split('\n').length - 1, lh = parseFloat(getComputedStyle(t).lineHeight) || 22;
+        t.focus(); t.setSelectionRange(h.start, h.start); t.scrollTop = Math.max(0, line * lh - 40);
+        t.scrollIntoView({ block: 'nearest' });
         return;
       }
-      if (!out) return;
-      store.set('writewarn:' + out.id, JSON.stringify(out.warnings || []));
-      this.$emit('toast', { text: $t('Saved to {0}', [out.path]) });
-      location.hash = '#/write/' + out.id;
+      const el = h.i == null ? this.$refs.docTop : document.getElementById('wblk-' + h.i);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      this.activeHead = h.key; this.jumped = { key: h.key, at: Date.now() };
     },
-    // A blank document: the person writes alone; the text in the topic field becomes the title
-    async createBlank() {
-      if (this.blankBusy) return;
-      this.blankBusy = true; this.error = '';
-      try {
-        const r = await api('/api/drafts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: this.topic.trim(), genre: this.genre, ...scopeBody() }) });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok || !d.id) throw new Error(d.error || $t('I could not'));
-        this.topic = '';
-        store.set('writeblank:' + d.id, '1');
-        location.hash = '#/write/' + d.id;
-      } catch (e) { this.error = e.message || $t('Error'); }
-      this.blankBusy = false;
+    // The heading the reader is at, marked in the outline
+    onScroll() {
+      if (!this.doc || this.mode !== 'preview') { this.activeHead = null; return; }
+      // at the very end of the page the last headings cannot reach the top: there the one in the upper half counts
+      const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      const line = atEnd ? window.innerHeight / 2 : 140;
+      let cur = 'title';
+      for (const h of this.outline) {
+        if (h.i == null) continue;
+        const el = document.getElementById('wblk-' + h.i);
+        if (el && el.getBoundingClientRect().top < line) cur = h.key; else if (el) break;
+      }
+      if (this.jumped && Date.now() - this.jumped.at < 1200) cur = this.jumped.key; // the smooth scroll after a click in the outline
+      this.activeHead = cur;
     },
 
     // ---------- Editor ----------
@@ -2447,6 +2791,20 @@ const WriteView = defineComponent({
       if (!t || t === this.docTitle) return;
       this.pushUndo();
       this.body = /^#\s+.*$/m.test(this.body) ? this.body.replace(/^#\s+.*$/m, `# ${t}`) : `# ${t}\n\n${this.body.replace(/^\s+/, '')}`;
+    },
+    // The file name (drafts/<name>.md): changed apart from the title
+    startFile() { if (!this.busyAny) { this.fileEdit = this.doc.id; this.$nextTick(() => this.$refs.fileInput?.select()); } },
+    async saveFile() {
+      const name = String(this.fileEdit ?? '').trim(); this.fileEdit = null;
+      if (!name || name === this.doc.id) return;
+      clearTimeout(this.saveT);
+      if (this.dirty) await this.save(true);
+      try {
+        const r = await api('/api/drafts/' + encodeURIComponent(this.doc.id) + '/rename', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(d.error || $t('I could not'));
+        if (d.id !== this.doc.id) { this.$emit('toast', { text: $t('The file is now {0}', [d.path]) }); location.hash = '#/write/' + d.id; }
+      } catch (e) { this.$emit('toast', { text: e.message || $t('I could not'), icon: 'alert' }); }
     },
     openBlock(kind, b) {
       if (this.busyAny) return;
@@ -2481,14 +2839,15 @@ const WriteView = defineComponent({
       this.$emit('toast', { text: $t('The paragraph was removed. “Undo” brings it back.') });
     },
     cancelBlock() { const ac = this.blkAc; this.blkAc = null; clearInterval(this.blkTimer); ac?.abort(); this.blk.busy = false; },
-    // A paragraph with the model: rewrite = rewriting b, insert = a new paragraph after b. The result goes into the text without saving.
+    // A paragraph with the model: rewrite = rewriting b, insert = a new paragraph after b. The result goes into the text and is saved
+    // (the version before it goes to drafts/.history/, "Undo" brings it back).
     async aiBlock(action, b) {
       const k = this.blk; if (this.busyAny || !this.doc) return;
       const at = action === 'rewrite' ? b : null;
       const start = at ? b.start : (b ? b.start : 0), end = at ? b.end : this.insertAt(b);
       const words = at ? wordCount(b.text) : k.words;
       const topic = k.instruction.trim() || (at ? b.text.slice(0, 200) : this.docTitle);
-      if (!(await this.$root.confirmClaude({ kind: 'write', topic, level: this.ed.level, words, ...scopeBody() }))) return;
+      if (!(await this.$root.confirmClaude({ kind: 'write', topic, level: this.ed.level, words, ...this.scopeAll }))) return;
       this.cancelBlock(); k.busy = true; k.error = ''; k.waited = 0;
       const ac = new AbortController(); this.blkAc = ac;
       this.blkTimer = setInterval(() => { k.waited++; }, 1000);
@@ -2496,7 +2855,7 @@ const WriteView = defineComponent({
       let out = null, err = '';
       try {
         const r = await api('/api/drafts/' + encodeURIComponent(this.doc.id) + '/block', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ac.signal,
-          body: JSON.stringify({ body: sent, action, start, end, target: at ? sent.slice(start, end) : '', instruction: k.instruction, words, level: this.ed.level, genre: this.ed.genre, creativity: this.ed.creativity, ...scopeBody() }) });
+          body: JSON.stringify({ body: sent, action, start, end, target: at ? sent.slice(start, end) : '', instruction: k.instruction, words, level: this.ed.level, genre: this.ed.genre, creativity: this.ed.creativity, ...this.scopeAll }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || $t('The server is not responding'));
         out = d;
@@ -2510,13 +2869,14 @@ const WriteView = defineComponent({
       this.markFresh(out.start, out.end); this.addCited(out.cited);
       if (out.warnings?.length) this.warnings = [...this.warnings, ...out.warnings];
       k.open = ''; k.instruction = '';
-      this.$emit('toast', { text: action === 'rewrite' ? $t('The paragraph was rewritten. Review it and press “Save”.') : $t('About {0} words were added. Review them and press “Save”.', [out.added]) });
+      this.saveNow(true);
+      this.$emit('toast', { text: action === 'rewrite' ? $t('The paragraph was rewritten and saved. “Undo” brings the old one back.') : $t('About {0} words were added and saved. “Undo” removes them.', [out.added]) });
     },
-    // Continuing with the model: the new text goes into the editor (in a scientific article before the Conclusion), the saving is yours
+    // Continuing with the model: the new text goes into the editor (in a scientific article before the Conclusion) and is saved
     async continueDoc() {
       const c = this.cont; if (this.busyAny || !this.doc) return;
       const topic = c.instruction.trim() || this.docTitle;
-      if (!(await this.$root.confirmClaude({ kind: 'write', topic, level: this.ed.level, words: c.words, ...scopeBody() }))) return;
+      if (!(await this.$root.confirmClaude({ kind: 'write', topic, level: this.ed.level, words: c.words, ...this.scopeAll }))) return;
       this.cancelCont(); c.busy = true; c.error = ''; c.note = ''; c.waited = 0;
       const ac = new AbortController(); this.contAc = ac;
       this.contTimer = setInterval(() => { c.waited++; }, 1000);
@@ -2524,7 +2884,7 @@ const WriteView = defineComponent({
       let out = null, err = '';
       try {
         const r = await api('/api/drafts/' + encodeURIComponent(this.doc.id) + '/continue', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ac.signal,
-          body: JSON.stringify({ body: sent, instruction: c.instruction, words: c.words, level: this.ed.level, genre: this.ed.genre, creativity: this.ed.creativity, ...scopeBody() }) });
+          body: JSON.stringify({ body: sent, instruction: c.instruction, words: c.words, level: this.ed.level, genre: this.ed.genre, creativity: this.ed.creativity, ...this.scopeAll }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || $t('The server is not responding'));
         out = d;
@@ -2536,17 +2896,18 @@ const WriteView = defineComponent({
       if (this.body !== sent) { c.error = $t('The text changed while {ai} was writing, so the result was not put in. Try again.'); return; }
       this.pushUndo(sent); this.body = out.markdown; this.mode = 'preview'; c.instruction = ''; this.flash = null;
       this.addCited(out.cited);
-      c.note = $t('About {0} words were added ({1}). Review and press “Save”.', [out.added, out.placed]);
+      this.saveNow(true);
+      c.note = $t('About {0} words were added ({1}) and saved. “Undo” removes them.', [out.added, out.placed]);
       if (out.warnings?.length) this.warnings = [...this.warnings, ...out.warnings];
     },
     cancelCont() { const ac = this.contAc; this.contAc = null; clearInterval(this.contTimer); ac?.abort(); this.cont.busy = false; },
     setRevMode(m) { this.rev.mode = m; store.set('write:revmode', m); },
     // Review with the wiki: the model checks the citations in the originals, fixes APA, grounding and wording by the wiki-review skill.
-    // With "Fix the text" the fixed text goes into the editor without saving; the report is seen under the panel.
+    // With "Fix the text" the fixed text goes into the editor and is saved; the report is seen in the panel.
     async reviewDoc() {
       const v = this.rev; if (this.busyAny || !this.doc) return;
       const words = wordCount(this.body);
-      if (!(await this.$root.confirmClaude({ kind: 'review', level: this.ed.level, words, sources: citedWorksOf(this.body), mode: v.mode, ...scopeBody() }))) return;
+      if (!(await this.$root.confirmClaude({ kind: 'review', level: this.ed.level, words, sources: citedWorksOf(this.body), mode: v.mode, ...this.scopeAll }))) return;
       this.cancelRev(); v.busy = true; v.error = ''; v.note = ''; v.waited = 0;
       const ac = new AbortController(); this.revAc = ac;
       this.revTimer = setInterval(() => { v.waited++; }, 1000);
@@ -2554,7 +2915,7 @@ const WriteView = defineComponent({
       let out = null, err = '';
       try {
         const r = await api('/api/drafts/' + encodeURIComponent(this.doc.id) + '/review', { method: 'POST', headers: { 'content-type': 'application/json' }, signal: ac.signal,
-          body: JSON.stringify({ body: sent, instruction: v.instruction, mode: v.mode, level: this.ed.level, genre: this.ed.genre, ...scopeBody() }) });
+          body: JSON.stringify({ body: sent, instruction: v.instruction, mode: v.mode, level: this.ed.level, genre: this.ed.genre, ...this.scopeAll }) });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error || $t('The server is not responding'));
         out = d;
@@ -2569,12 +2930,14 @@ const WriteView = defineComponent({
       if (this.body !== sent) { v.error = $t('The text changed while {ai} was working, so the corrected text was not put in. The report is below.'); return; }
       this.pushUndo(sent); this.body = out.markdown; this.mode = 'preview'; this.flash = null; v.instruction = '';
       this.addCited(out.cited);
-      v.note = $t('The corrected text is in the editor. Read the report, check the text and press “Save”.');
+      this.saveNow(true);
+      v.note = $t('The corrected text is in the editor and saved. Read the report and check the text; “Undo” brings back the version before the review.');
     },
     cancelRev() { const ac = this.revAc; this.revAc = null; clearInterval(this.revTimer); ac?.abort(); this.rev.busy = false; },
     async load() {
+      clearTimeout(this.saveT);
       this.cancelCont(); this.cancelBlock(); this.cancelRev(); this.cont.note = ''; this.rev.note = ''; this.rev.report = ''; this.rev.reportPath = ''; this.rev.error = '';
-      this.blk.open = ''; this.undoStack = []; this.flash = null; this.titleEdit = null;
+      this.blk.open = ''; this.undoStack = []; this.flash = null; this.titleEdit = null; this.fileEdit = null; this.saveError = '';
       this.doc = null; this.loadError = false; this.mode = 'preview';
       let w = []; try { w = JSON.parse(store.get('writewarn:' + this.id, '[]')); } catch {}
       this.warnings = w; store.set('writewarn:' + this.id, '[]');
@@ -2586,7 +2949,8 @@ const WriteView = defineComponent({
         if (blank) store.set('writeblank:' + this.id, '');
         const body = blank ? d.body.replace(/\s*$/, '\n\n') : d.body; // the blank document opens with the cursor on a new line
         this.doc = d; this.body = body; this.saved = body; this.bibHeads = d.bibHeads || [];
-        this.ed.genre = genreOk(d.genre); this.ed.creativity = d.creativity || CREATIVITY_DEFAULT[this.ed.genre];
+        this.ed.genre = genreOk(d.genre); this.ed.creativity = d.creativity || creativityFor(this.ed.genre);
+        this.picked = [...(d.scope?.pages || [])];
         // The scope with which the text was written becomes the current one: it is visible and can be changed
         if (d.scope && (d.scope.areas?.length || d.scope.focus?.length)) {
           scope.areas = [...(d.scope.areas || [])]; scope.focus = [...(d.scope.focus || [])]; store.set('scope:areas', JSON.stringify(scope.areas));
@@ -2594,21 +2958,35 @@ const WriteView = defineComponent({
         }
         this.savedMeta = this.metaKey;
         document.title = $t('{0} · Library', [d.title]);
-        // a new blank document: a place to write at once (the help is collapsed, without changing what is remembered)
-        if (blank) { this.mode = 'edit'; this.ed.open = false; this.$nextTick(() => { const t = this.$refs.raw; if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }); }
+        // a new blank document: a place to write at once
+        if (blank) { this.mode = 'edit'; this.$nextTick(() => { const t = this.$refs.raw; if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }); }
+        this.$nextTick(() => this.onScroll());
       } catch { this.loadError = true; }
     },
-    async save(quiet = false) {
-      if (!this.doc || this.saving) return;
+    scheduleSave() {
+      clearTimeout(this.saveT);
+      if (this.dirty) this.saveT = setTimeout(() => this.save(true, true), 1200);
+    },
+    // Ctrl+S and the changes from the model: at once, and the previous version is always kept in drafts/.history/
+    saveNow(quiet = false) { clearTimeout(this.saveT); this.save(quiet, false); },
+    async save(quiet = false, auto = false) {
+      if (!this.doc) return;
+      if (this.saving) { this.again = this.again === 'force' || !auto ? 'force' : 'auto'; return; }
+      if (auto && !this.dirty) return;
       const id = this.doc.id, body = this.body, key = this.metaKey;
-      const meta = { genre: this.ed.genre, creativity: this.ed.creativity, scope: scopeBody(), cites: this.doc.cites || [] };
+      const meta = { genre: this.ed.genre, creativity: this.ed.creativity, scope: this.scopeAll, cites: this.doc.cites || [] };
       this.saving = true;
       try {
-        const r = await (await api('/api/drafts/' + encodeURIComponent(id), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body, meta }) })).json();
-        if (r.ok) { this.saved = body; this.savedMeta = key; this.doc = { ...this.doc, title: r.title, words: r.words, updated: r.updated }; if (!quiet) this.$emit('toast', { text: $t('Saved.') }); }
-        else if (!quiet) this.$emit('toast', { text: r.error || $t('I could not save it'), icon: 'alert' });
-      } catch { if (!quiet) this.$emit('toast', { text: $t('The server is not responding'), icon: 'alert' }); }
+        const r = await (await api('/api/drafts/' + encodeURIComponent(id), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body, meta, auto }) })).json();
+        if (r.ok) {
+          this.saveError = '';
+          if (this.doc?.id === id) { this.saved = body; this.savedMeta = key; this.doc = { ...this.doc, title: r.title, words: r.words, updated: r.updated }; }
+          if (!quiet) this.$emit('toast', { text: $t('Saved.') });
+        } else { this.saveError = r.error || $t('I could not save it'); if (!quiet) this.$emit('toast', { text: this.saveError, icon: 'alert' }); }
+      } catch { this.saveError = $t('The server is not responding'); if (!quiet) this.$emit('toast', { text: this.saveError, icon: 'alert' }); }
       this.saving = false;
+      const again = this.again; this.again = null;
+      if (again === 'force') this.save(true, false); else if (again || (this.dirty && !this.saveError)) this.scheduleSave();
     },
     download() {
       const a = document.createElement('a');
@@ -2618,6 +2996,7 @@ const WriteView = defineComponent({
     },
     async remove() {
       if (!confirm($t('Delete “{0}”? The file is moved to drafts/.trash/ and can be brought back from there.', [this.docTitle]))) return;
+      clearTimeout(this.saveT);
       this.saved = this.body; this.savedMeta = this.metaKey; // without automatic saving when leaving
       const r = await (await api('/api/drafts/' + encodeURIComponent(this.doc.id), { method: 'DELETE' })).json();
       this.$emit('toast', r.ok ? { text: $t('Moved to drafts/.trash/') } : { text: r.error || $t('I could not'), icon: 'alert' });
@@ -2883,7 +3262,7 @@ function parseRoute() {
   if (parts[0] === 'log') return { name: 'log' };
   if (parts[0] === 'tag' && parts[1]) return { name: 'tag', tag: parts[1] };
   if (parts[0] === 'graph') return { name: 'graph' };
-  if (parts[0] === 'write') return { name: 'write', id: parts[1] || '' };
+  if (parts[0] === 'write') return parts[1] === 'new' ? { name: 'write', id: '', wizard: true } : { name: 'write', id: parts[1] || '' };
   if (parts[0] === 'find') return { name: 'find' };
   if (parts[0] === 'scan') return { name: 'scan' };
   if (parts[0] === 'areas') return { name: 'areas' };
@@ -3068,6 +3447,8 @@ const app = createApp({
       return t ? $t('Last copy: {0}', [ago(t)]) : $t('Never copied');
     },
     focusOn() { return this.focus && this.route.name === 'page' && !['index', 'log', 'overview'].includes(this.route.slug); },
+    // In a text that is being written the menu of the library is hidden: the editor has its own "Back" button
+    writing() { return this.route.name === 'write' && !!this.route.id; },
     countBy() { return this.pages.reduce((a, p) => (p.special ? a : ((a[p.type] = (a[p.type] || 0) + 1), a)), {}); },
     // The kinds that exist in wiki/: first in the order chosen by the person, then the default one, then the new ones in alphabetical order
     allTypes() {
@@ -3364,6 +3745,9 @@ app.component('collection-view', CollectionView);
 app.component('graph-view', GraphView);
 app.component('path-view', PathView);
 app.component('write-view', WriteView);
+app.component('write-new', WriteNew);
+app.component('pick-graph', PickGraph);
+app.component('text-types-settings', TextTypesSettings);
 app.component('find-view', FindView);
 app.component('scan-view', ScanView);
 app.component('areas-view', AreasView);

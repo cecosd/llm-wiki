@@ -116,7 +116,7 @@
 
   <!-- Sidebar -->
   <div v-if="drawer" class="fixed inset-0 z-30 bg-ink/30 backdrop-blur-sm lg:hidden" @click="drawer=false"></div>
-  <aside v-if="!focusOn" :class="['fixed inset-y-0 left-0 z-40 flex w-[288px] flex-col border-r border-line/70 bg-paper/95 backdrop-blur-xl transition-transform duration-300 dark:border-night-line dark:bg-night/95 lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0', navHidden && 'lg:hidden', drawer ? 'translate-x-0' : '-translate-x-full']">
+  <aside v-if="!focusOn && !writing" :class="['fixed inset-y-0 left-0 z-40 flex w-[288px] flex-col border-r border-line/70 bg-paper/95 backdrop-blur-xl transition-transform duration-300 dark:border-night-line dark:bg-night/95 lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0', navHidden && 'lg:hidden', drawer ? 'translate-x-0' : '-translate-x-full']">
     <div class="relative flex items-center gap-3 px-5 pt-6 pb-4">
       <a href="#/" class="shrink-0" @click="drawer=false" :aria-label="$t('Home')">
         <span class="grid size-10 place-items-center rounded-2xl bg-sage-600 text-white shadow-soft">
@@ -304,11 +304,11 @@
     </div>
   </aside>
 
-  <button v-if="navHidden && !focusOn" class="btn-ghost fixed left-3 top-3 z-30 hidden !p-2 lg:block" @click="setNav(true)" :title="$t('Show the sidebar')" :aria-label="$t('Show the sidebar')"><ic name="panel" class="size-5"></ic></button>
+  <button v-if="navHidden && !focusOn && !writing" class="btn-ghost fixed left-3 top-3 z-30 hidden !p-2 lg:block" @click="setNav(true)" :title="$t('Show the sidebar')" :aria-label="$t('Show the sidebar')"><ic name="panel" class="size-5"></ic></button>
 
   <!-- Main part -->
   <div class="grain flex min-w-0 flex-1 flex-col">
-    <header v-if="!focusOn" class="sticky top-0 z-20 flex items-center gap-3 border-b border-line/60 bg-paper/80 px-4 py-3 backdrop-blur-xl dark:border-night-line dark:bg-night/80 lg:hidden">
+    <header v-if="!focusOn && !writing" class="sticky top-0 z-20 flex items-center gap-3 border-b border-line/60 bg-paper/80 px-4 py-3 backdrop-blur-xl dark:border-night-line dark:bg-night/80 lg:hidden">
       <button class="btn-ghost !p-2" @click="drawer=true" :aria-label="$t('Menu')"><ic name="menu" class="size-5"></ic></button>
       <button type="button" class="font-serif font-semibold" @click="drawer=true; roomMenu=true">{{ room || $t('Library') }}</button>
       <button class="btn-ghost ml-auto !p-2" @click="openPalette" :aria-label="$t('Search')"><ic name="search" class="size-5"></ic></button>
@@ -329,6 +329,7 @@
       <docs-view v-else-if="route.name==='docs' && !ro" :id="route.id"></docs-view>
       <settings-view v-else-if="route.name==='settings'" :section="route.section" @copy="copy"></settings-view>
       <areas-view v-else-if="route.name==='areas'" :pages="pages" @toast="toast" @refresh="refresh"></areas-view>
+      <write-new v-else-if="route.name==='write' && route.wizard" :pages="pages" @toast="toast"></write-new>
       <write-view v-else-if="route.name==='write'" :id="route.id" :pages="pages" @toast="toast"></write-view>
       <path-view v-else-if="route.name==='path'" :q="route.q" :mode="route.mode" :pages="pages" @toast="toast"></path-view>
     </main>
@@ -2775,6 +2776,9 @@ npm run restore -- /path/to/copy --apply</pre>
   <!-- Mode (normal or safe) and the site name -->
   <app-settings v-else-if="(section==='mode' || section==='address') && !ro" :part="section" :key="section"></app-settings>
 
+  <!-- Kinds of text: the person's own, next to the built-in ones -->
+  <text-types-settings v-else-if="section==='kinds' && !ro"></text-types-settings>
+
   <p v-else-if="!info" class="mt-8 text-sm text-muted">{{ $t('Loading…') }}</p>
   <template v-else>
     <!-- Archive for reading -->
@@ -3181,199 +3185,271 @@ npm run restore -- /path/to/copy --apply</pre>
 
 <!-- ============================ WRITE WITH THE WIKI ============================ -->
 <script type="text/x-template" id="tpl-write">
-<div class="mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10">
+<div :class="id ? ['min-h-dvh transition-[padding] duration-300', ed.open && doc && 'xl:pr-[460px]'] : 'mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10'">
 
-  <!-- A new text + the list -->
+  <!-- The texts written so far -->
   <template v-if="!id">
     <p class="eyebrow">{{ $t('Write with the wiki') }}</p>
-    <h1 class="mt-2 font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{ $t('What do you want to write?') }}</h1>
-    <form class="mt-5 max-w-3xl" @submit.prevent="create">
-      <div data-tour="write-kind" class="flex flex-wrap items-center gap-2" role="radiogroup" :aria-label="$t('Kind of text')">
-        <button v-for="g in GENRE_LIST" :key="g.id" type="button" role="radio" :aria-checked="genre===g.id" @click="genre=g.id"
-                :class="['chip border px-3 py-1 transition', genre===g.id ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 hover:border-sage-200 dark:border-night-line dark:text-night-ink/70']">{{ g.label }}</button>
-      </div>
-      <p class="mt-2 text-xs text-muted dark:text-night-muted">{{ genreInfo.hint }}</p>
-      <div class="relative mt-4">
-        <ic name="pen" class="pointer-events-none absolute left-4 top-4 size-4 text-muted"></ic>
-        <textarea v-model="topic" rows="2" :placeholder="genreInfo.ph" @keydown.ctrl.enter.prevent="create" :aria-label="$t('The topic')"
-                  class="w-full resize-y rounded-3xl border border-line bg-panel py-3 pl-11 pr-4 text-base outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
-      </div>
-      <div data-tour="write-who" class="mt-3 flex flex-wrap items-center gap-2" role="radiogroup" :aria-label="$t('Who writes the text')">
-        <button v-for="l in levels" :key="l.id" type="button" role="radio" :aria-checked="level===l.id" :title="hints[l.id]" @click="setLevel(l.id)"
-                :class="['chip border px-3 py-1 transition', level===l.id ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 hover:border-sage-200 dark:border-night-line dark:text-night-ink/70']">
-          <ic :name="l.id==='local' ? 'search' : 'sparkle'" class="size-3"></ic>{{ l.id==='local' ? $t('Quick draft') : l.label }}
-        </button>
-      </div>
-      <p class="mt-2 text-xs text-muted dark:text-night-muted">{{ hints[level] }}</p>
-      <scope-bar class="mt-4 block" :q="topic" :pages="pages"></scope-bar>
-
-      <div v-if="level!=='local'" class="mt-4 grid gap-4 rounded-3xl border border-line p-4 dark:border-night-line">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-sm font-medium">{{ $t('Length') }}</span>
-          <button v-for="(n,k) in {short:$t('Short · ~800 words'), medium:$t('Medium · ~1500'), long:$t('Long · ~3000')}" :key="k" type="button" @click="setLength(k)"
-                  :class="['chip border px-3 py-1 text-xs transition', length===k ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 dark:border-night-line dark:text-night-ink/70']">{{ n }}</button>
-        </div>
-        <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-sm font-medium">{{ $t('Creativity') }}</span>
-            <div class="flex flex-wrap rounded-3xl border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('Creativity')">
-              <button v-for="c in CREATIVITY" :key="c.n" type="button" role="radio" :aria-checked="creativity===c.n" :title="c.hint" @click="setCreativity(c.n)"
-                      :class="['rounded-full px-3 py-1 text-xs transition', creativity===c.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ c.n }} · {{ c.label }}</button>
-            </div>
-          </div>
-          <p class="mt-1.5 text-xs text-muted dark:text-night-muted">{{ creatInfo.hint }} {{ genre==='story' ? $t('In fiction the level also sets how freely the plot and the characters are invented.') : $t('At every level the facts and the citations come only from the library.') }}</p>
-        </div>
-        <div>
-          <label class="text-sm font-medium" for="voice">{{ $t('How the text should sound') }} <span class="font-normal text-muted">{{ $t('(optional)') }}</span></label>
-          <textarea id="voice" v-model="voice" rows="3" @input="saveVoice" :placeholder="$t('Paste 3 or 4 sentences of your own: {ai} will follow their tone and rhythm without copying them. They are remembered for next time.')"
-                    class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-        </div>
-      </div>
-
-      <p v-if="langNote" class="mt-4 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ langNote }}</p>
-      <div class="mt-4 flex flex-wrap items-center gap-2">
-        <button class="btn-primary !py-3" :disabled="topic.trim().length < 4 || loading"><ic :name="loading ? 'spinner' : (level==='local' ? 'pen' : 'sparkle')" :class="['size-4', loading && 'animate-spin']"></ic>{{ level==='local' ? $t('Compose a draft') : $t('Write with {ai}') }}</button>
-        <button v-if="loading && level!=='local'" type="button" class="btn-soft !py-3" @click="cancel"><ic name="x" class="size-4"></ic>{{ $t('Cancel') }}</button>
-        <span v-if="loading && level!=='local'" class="text-sm text-muted dark:text-night-muted">{{ $t('{ai} ({0} model) is reading the library and writing… {1} s', [levelLabel(level).toLowerCase(), waited]) }}</span>
-        <span class="flex-1"></span>
-        <button data-tour="write-blank" type="button" class="btn-soft !py-3" :disabled="blankBusy || loading" :title="$t('Opens an empty document: you write it yourself and ask {ai} for help paragraph by paragraph.')" @click="createBlank"><ic name="file" class="size-4"></ic>{{ $t('Blank document') }}</button>
-      </div>
-      <p v-if="error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ error }}</p>
-      <p class="mt-3 text-xs text-muted dark:text-night-muted">{{ $t('Citations are converted automatically to APA 7, and the bibliography contains only the sources actually cited. “Blank document” opens an empty text with the title from the field above, if there is one. Every text is saved as an .md file in the project’s drafts/ folder.') }}</p>
-    </form>
-
-    <section class="mt-12">
-      <div class="flex flex-wrap items-end justify-between gap-3">
-        <h2 class="font-sans text-xl font-semibold tracking-tight">{{ $t('My texts') }}</h2>
-        <div class="relative w-full sm:w-64">
-          <ic name="search" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"></ic>
-          <input v-model="filter" :placeholder="$t('Search the texts…')" class="w-full rounded-full border border-line bg-panel py-2 pl-9 pr-4 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel">
-        </div>
-      </div>
-      <ul v-if="drafts.length" class="card mt-4 divide-y divide-line overflow-hidden dark:divide-night-line">
-        <li v-for="d in drafts" :key="d.id" class="flex items-stretch hover:bg-ink/[.03] dark:hover:bg-white/5">
-          <a :href="'#/write/'+d.id" class="group flex min-w-0 flex-1 items-start gap-3 px-4 py-3 transition">
-            <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-sage-50 text-sage-600 dark:bg-sage-900/40 dark:text-sage-200"><ic :name="d.mode==='blank' ? 'pen' : 'file'" class="size-4"></ic></span>
-            <span class="min-w-0 flex-1">
-              <span class="block truncate font-medium transition group-hover:text-sage-700 dark:group-hover:text-sage-200">{{ d.title }}</span>
-              <span class="block truncate text-xs text-muted dark:text-night-muted">{{ d.excerpt }}</span>
-            </span>
-            <span class="hidden shrink-0 text-right text-xs text-muted dark:text-night-muted sm:block">
-              <span class="block">{{ genreLabel(d.genre) }} · {{ modeLabel(d.mode) }}</span>
-              <span class="block tabular-nums">{{ $t('{0} words · {1}', [d.words, relDate(d.updated)]) }}</span>
-            </span>
-          </a>
-          <button class="btn-ghost my-auto mr-2 !p-2 text-muted hover:text-clay-500" :title="$t('Delete “{0}”', [d.title])" :aria-label="$t('Delete {0}', [d.title])" @click="removeDraft(d)"><ic name="trash" class="size-4"></ic></button>
-        </li>
-      </ul>
-      <p v-else class="mt-4 text-sm text-muted dark:text-night-muted">{{ filter ? $t('Nothing matches the search.') : $t('There are no texts yet. Write a topic above and the first draft will appear here.') }}</p>
-    </section>
+    <div class="mt-2 flex flex-wrap items-end justify-between gap-4">
+      <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{ $t('My texts') }}</h1>
+      <a href="#/write/new" data-tour="write-new" class="btn-primary !py-3"><ic name="plus" class="size-4"></ic>{{ $t('New text') }}</a>
+    </div>
+    <p class="mt-2 max-w-2xl text-sm text-muted dark:text-night-muted">{{ $t('Articles, essays, reviews, stories and your own documents. Every text is an .md file in the drafts/ folder of the project and is saved by itself while you write.') }}</p>
+    <div class="relative mt-6 w-full sm:w-72">
+      <ic name="search" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"></ic>
+      <input v-model="filter" type="search" :placeholder="$t('Search the texts…')" :aria-label="$t('Search the texts…')" class="w-full rounded-full border border-line bg-panel py-2 pl-9 pr-4 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel">
+    </div>
+    <ul v-if="drafts.length" class="card mt-4 divide-y divide-line overflow-hidden dark:divide-night-line">
+      <li v-for="d in drafts" :key="d.id" class="flex items-stretch hover:bg-ink/[.03] dark:hover:bg-white/5">
+        <a :href="'#/write/'+d.id" class="group flex min-w-0 flex-1 items-start gap-3 px-4 py-3 transition">
+          <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-sage-50 text-sage-600 dark:bg-sage-900/40 dark:text-sage-200"><ic :name="d.mode==='blank' ? 'pen' : kindIcon(d.genre)" class="size-4"></ic></span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate font-medium transition group-hover:text-sage-700 dark:group-hover:text-sage-200">{{ d.title }}</span>
+            <span class="block truncate text-xs text-muted dark:text-night-muted">{{ d.excerpt }}</span>
+          </span>
+          <span class="hidden shrink-0 text-right text-xs text-muted dark:text-night-muted sm:block">
+            <span class="block">{{ genreLabel(d.genre) }} · {{ modeLabel(d.mode) }}</span>
+            <span class="block tabular-nums">{{ $t('{0} words · {1}', [d.words, relDate(d.updated)]) }}</span>
+          </span>
+        </a>
+        <button class="btn-ghost my-auto mr-2 !p-2 text-muted hover:text-clay-500" :title="$t('Delete “{0}”', [d.title])" :aria-label="$t('Delete {0}', [d.title])" @click="removeDraft(d)"><ic name="trash" class="size-4"></ic></button>
+      </li>
+    </ul>
+    <p v-else-if="filter" class="mt-4 text-sm text-muted dark:text-night-muted">{{ $t('Nothing matches the search.') }}</p>
+    <div v-else-if="listLoaded" class="card mt-4 p-8 text-center">
+      <span class="mx-auto grid size-14 place-items-center rounded-3xl bg-sage-50 text-sage-600 dark:bg-sage-900/40 dark:text-sage-200"><ic name="pen" class="size-6"></ic></span>
+      <p class="mt-4 font-serif text-xl font-semibold">{{ $t('There are no texts yet') }}</p>
+      <p class="mt-2 text-sm text-muted dark:text-night-muted">{{ $t('Choose the kind of text, the topic and what it should rest on; {ai} or the quick draft writes the first version.') }}</p>
+      <a href="#/write/new" class="btn-primary mt-5 inline-flex"><ic name="plus" class="size-4"></ic>{{ $t('New text') }}</a>
+    </div>
   </template>
 
-  <!-- The editor of a saved text -->
+  <!-- The editor of a text: the menu of the library is hidden, "Back" saves and returns to the list -->
   <template v-else>
-    <a href="#/write" class="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink dark:text-night-muted dark:hover:text-night-ink"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Write with the wiki') }}</a>
-    <p v-if="loadError" class="mt-8 text-muted">{{ $t('This text was not found.') }}</p>
-    <template v-else-if="doc">
-      <!-- The title: a click = change (changes the line "# ..." in the text) -->
-      <input v-if="titleEdit!==null" ref="titleInput" v-model="titleEdit" :aria-label="$t('Title')" @keydown.enter.prevent="saveTitle" @keydown.esc.prevent="titleEdit=null" @blur="saveTitle"
-             class="mt-4 w-full rounded-2xl border border-sage-400 bg-panel px-3 py-1 font-serif text-3xl font-semibold leading-tight tracking-tight outline-none dark:bg-night-panel sm:text-4xl">
-      <h1 v-else class="mt-4 cursor-text rounded-xl font-serif text-3xl font-semibold leading-tight tracking-tight outline-none transition hover:bg-ink/[.03] focus-visible:ring-2 focus-visible:ring-sage-400 dark:hover:bg-white/5 sm:text-4xl"
-          tabindex="0" :title="$t('Click to change the title')" @click="startTitle" @keydown.enter.prevent="startTitle">{{ docTitle || $t('Untitled text') }}</h1>
-      <div class="mt-4 flex flex-wrap items-center gap-2">
-        <span class="chip bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic :name="doc.mode==='local' ? 'search' : doc.mode==='blank' ? 'pen' : 'sparkle'" class="size-3"></ic>{{ genreLabel(ed.genre) }} · {{ modeLabel(doc.mode) }}</span>
-        <span class="chip text-muted dark:text-night-muted tabular-nums">{{ $t('{0} words', [wordsN]) }}</span>
-        <span :class="['chip', dirty ? 'bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300' : 'text-muted dark:text-night-muted']"><ic :name="dirty ? 'pen' : 'check'" class="size-3"></ic>{{ saving ? $t('Saving…') : dirty ? $t('There are unsaved changes') : $t('Saved') + (doc.updated ? ' · ' + relDate(doc.updated) : '') }}</span>
-        <button class="chip border border-line text-muted hover:text-ink dark:border-night-line" :title="$t('Copy the path')" @click="$root.copy(doc.path)"><ic name="file" class="size-3"></ic>{{ doc.path }}</button>
-      </div>
-
-      <div v-for="(w,i) in warnings" :key="i" class="mt-4 flex gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic><span class="flex-1">{{ w }}</span><button class="shrink-0 opacity-70 hover:opacity-100" @click="warnings.splice(i,1)" :aria-label="$t('Hide')"><ic name="x" class="size-4"></ic></button></div>
-
-      <div class="sticky top-0 z-20 -mx-2 mt-6 flex flex-wrap items-center gap-2 rounded-2xl bg-paper/90 px-2 py-2 backdrop-blur dark:bg-night/90">
+    <div class="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-line/60 bg-paper/90 px-3 py-2 backdrop-blur dark:border-night-line dark:bg-night/90 sm:px-5">
+      <button type="button" class="btn-soft !py-1.5 text-sm" :title="$t('Back to the list of texts. What you wrote is saved first.')" @click="goBack"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Back') }}</button>
+      <button v-if="doc" type="button" class="btn-ghost hidden !p-2 lg:inline-flex" :aria-pressed="outlineOpen" :title="$t('Show or hide the outline')" :aria-label="$t('Show or hide the outline')" @click="toggleOutline"><ic name="list" class="size-4"></ic></button>
+      <span class="min-w-0 flex-1 truncate text-sm font-medium">{{ doc ? docTitle : '' }}</span>
+      <template v-if="doc">
+        <span :class="['chip', saveState.cls]" :title="saveState.title" role="status"><ic :name="saveState.icon" :class="['size-3', saveState.spin && 'animate-spin']"></ic>{{ saveState.text }}</span>
         <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('View')">
           <button v-for="m in [{id:'preview',l:$t('Preview')},{id:'edit',l:$t('Editing')}]" :key="m.id" @click="mode=m.id" :aria-pressed="mode===m.id"
                   :class="['rounded-full px-3 py-1 text-sm transition', mode===m.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ m.l }}</button>
         </div>
-        <button class="btn-primary !py-1.5 text-sm" :disabled="!dirty || saving" @click="save()" title="Ctrl+S"><ic name="check" class="size-4"></ic>{{ $t('Save') }}</button>
-        <button class="btn-ghost !py-1.5 text-sm" :disabled="!undoStack.length || busyAny" :title="$t('Undo the last change made here')" @click="undo"><ic name="undo" class="size-4"></ic>{{ $t('Undo') }}</button>
-        <span class="flex-1"></span>
-        <button class="btn-ghost !py-1.5 text-sm" @click="$root.copy(body)"><ic name="copy" class="size-4"></ic>{{ $t('Copy') }}</button>
-        <button class="btn-ghost !py-1.5 text-sm" @click="download"><ic name="upload" class="size-4 rotate-180"></ic>{{ $t('Download .md') }}</button>
-        <button class="btn-ghost !py-1.5 text-sm text-muted" @click="remove"><ic name="x" class="size-4"></ic>{{ $t('Delete') }}</button>
-      </div>
+        <button class="btn-ghost !py-1.5 text-sm" :disabled="!undoStack.length || busyAny" :title="$t('Undo the last change made here')" @click="undo"><ic name="undo" class="size-4"></ic><span class="hidden sm:inline">{{ $t('Undo') }}</span></button>
+        <button class="btn-ghost !p-2" :title="$t('Copy')" :aria-label="$t('Copy')" @click="$root.copy(body)"><ic name="copy" class="size-4"></ic></button>
+        <button class="btn-ghost !p-2" :title="$t('Download .md')" :aria-label="$t('Download .md')" @click="download"><ic name="upload" class="size-4 rotate-180"></ic></button>
+        <button class="btn-ghost !p-2 text-muted hover:text-clay-500" :title="$t('Delete')" :aria-label="$t('Delete')" @click="remove"><ic name="trash" class="size-4"></ic></button>
+      </template>
+    </div>
 
-      <!-- Help from the model: kind, level, creativity, scope and continuing -->
-      <section class="card mt-4 max-w-3xl p-4">
-        <button type="button" class="flex w-full items-center gap-2 text-left text-sm font-semibold" :aria-expanded="ed.open" @click="toggleHelp"><ic name="sparkle" class="size-4 text-sage-600"></ic>{{ $t('Help from {ai}') }}<span class="font-normal text-muted dark:text-night-muted">· {{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }}</span><span class="flex-1"></span><ic :name="ed.open ? 'x' : 'chevron'" :class="['size-4 text-muted', !ed.open && 'rotate-90']"></ic></button>
-        <div v-if="ed.open" class="mt-4 space-y-4">
-          <div>
-            <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('Kind of text') }}</p>
-            <div class="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" :aria-label="$t('Kind of text')">
-              <button v-for="g in GENRE_LIST" :key="g.id" type="button" role="radio" :aria-checked="ed.genre===g.id" :title="g.hint" @click="ed.genre=g.id"
-                      :class="['chip border px-3 py-1 text-xs transition', ed.genre===g.id ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 hover:border-sage-200 dark:border-night-line dark:text-night-ink/70']">{{ g.label }}</button>
-            </div>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('{ai} level')">
-              <button v-for="l in aiLevels" :key="l.id" type="button" role="radio" :aria-checked="ed.level===l.id" :title="hints[l.id]" @click="setEdLevel(l.id)"
-                      :class="['rounded-full px-3 py-1 text-sm transition', ed.level===l.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ l.label }}</button>
-            </div>
-            <div class="flex flex-wrap rounded-3xl border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('Creativity')">
-              <button v-for="c in CREATIVITY" :key="c.n" type="button" role="radio" :aria-checked="ed.creativity===c.n" :title="c.label + ': ' + c.hint" @click="ed.creativity=c.n"
-                      :class="['rounded-full px-2.5 py-1 text-sm transition', ed.creativity===c.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ c.n }}<span v-if="ed.creativity===c.n"> · {{ c.label }}</span></button>
-            </div>
-          </div>
-          <p class="text-xs text-muted dark:text-night-muted">{{ edCreatInfo.hint }} {{ ed.genre==='story' ? $t('In fiction the level also sets how freely the plot and the characters are invented.') : $t('At every level the facts and the citations come only from the library.') }}</p>
+    <p v-if="loadError" class="mx-auto mt-8 max-w-3xl px-5 text-muted">{{ $t('This text was not found.') }}</p>
+    <div v-else-if="doc" class="flex gap-8 px-5 sm:px-8">
+      <!-- The outline: the headings of the text, as in Word or Google Docs -->
+      <nav v-if="outlineOpen" class="scrollbar-thin sticky top-14 hidden max-h-[calc(100dvh-4rem)] w-60 shrink-0 self-start overflow-y-auto py-8 lg:block" :aria-label="$t('Outline of the text')">
+        <p class="eyebrow">{{ $t('Outline of the text') }}</p>
+        <ul class="mt-3 space-y-0.5 text-sm">
+          <li v-for="h in outline" :key="h.key">
+            <button type="button" :title="h.text" @click="jumpTo(h)" :aria-current="activeHead===h.key ? 'location' : null" :style="{ paddingLeft: (0.5 + (h.level - 1) * 0.8) + 'rem' }"
+                    :class="['block w-full truncate rounded-lg py-1 pr-2 text-left transition', h.level===1 && 'font-semibold', activeHead===h.key ? 'bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'text-muted hover:bg-ink/5 hover:text-ink dark:text-night-muted dark:hover:bg-white/5 dark:hover:text-night-ink']">{{ h.text }}</button>
+          </li>
+        </ul>
+        <p v-if="outline.length < 2" class="mt-3 px-2 text-xs text-muted dark:text-night-muted">{{ $t('The headings of the text (## Heading) appear here as you add them.') }}</p>
+      </nav>
 
-          <div>
-            <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('What {ai} uses for this text') }}</p>
-            <p v-if="!scope.areas.length && !scope.focus.length" class="mt-1 text-xs text-muted dark:text-night-muted">{{ $t('No limits: {ai} looks in the whole library. Choose areas or topics below to narrow it.') }}</p>
-            <scope-bar class="mt-1.5 block" :q="scopeQ" :pages="pages"></scope-bar>
-            <p v-if="citedPages.length" class="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted dark:text-night-muted">
-              <span>{{ $t('Cited in the text:') }}</span>
-              <a v-for="c in citedPages" :key="c.slug" :href="'#/p/'+encodeURIComponent(c.slug)" :class="['chip border border-line px-2 py-0.5 hover:border-sage-300 dark:border-night-line', c.missing && 'line-through opacity-60']">{{ c.title }}</a>
-            </p>
-          </div>
-
-          <div class="border-t border-line pt-4 dark:border-night-line">
-            <label class="text-sm font-medium" for="cont-ins">{{ $t('Continue the text') }}</label>
-            <p class="text-xs text-muted dark:text-night-muted">{{ $t('What should it add? (optional; without guidance {ai} adds the most valuable thing that is missing)') }}</p>
-            <textarea id="cont-ins" v-model="cont.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. add a section on the role of the alliance system')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Length of the addition')">
-                <button v-for="w in [{n:300,l:$t('Brief')},{n:600,l:$t('Moderate')},{n:1200,l:$t('Long')}]" :key="w.n" type="button" @click="cont.words=w.n" :aria-pressed="cont.words===w.n"
-                        :class="['rounded-full px-3 py-1 text-sm transition', cont.words===w.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ w.l }}</button>
-              </div>
-              <span class="flex-1"></span>
-              <button v-if="cont.busy" type="button" class="btn-ghost text-sm" @click="cancelCont">{{ $t('Cancel ({0} s)', [cont.waited]) }}</button>
-              <button type="button" class="btn-primary text-sm" :disabled="busyAny" @click="continueDoc"><ic name="sparkle" class="size-4"></ic>{{ cont.busy ? $t('Writing…') : $t('Continue') }}</button>
-            </div>
-            <p v-if="cont.error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ cont.error }}</p>
-          </div>
-
-          <!-- Review with the wiki (the wiki-review skill) -->
-          <div class="border-t border-line pt-4 dark:border-night-line">
-            <label class="text-sm font-medium" for="rev-ins">{{ $t('Review with the wiki') }}</label>
-            <p class="text-xs text-muted dark:text-night-muted">{{ $t('{ai} checks every citation against the page in the original, corrects the APA references, supports claims that have no source and makes the sentences read naturally. Nothing is invented: what only you know is marked [FILL IN: …].') }}</p>
-            <textarea id="rev-ins" v-model="rev.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. check the page numbers and shorten the long sentences (optional)')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('What the review does')">
-                <button v-for="m in [{id:'fix',l:$t('Correct the text'),h:$t('The corrected text goes into the editor for you to check and save; a report says what changed.')},{id:'report',l:$t('Report only'),h:$t('The text is not changed: you get an assessment and a list of problems with their sources.')}]" :key="m.id" type="button" role="radio" :aria-checked="rev.mode===m.id" :title="m.h" @click="setRevMode(m.id)"
-                        :class="['rounded-full px-3 py-1 text-sm transition', rev.mode===m.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ m.l }}</button>
-              </div>
-              <span class="flex-1"></span>
-              <button v-if="rev.busy" type="button" class="btn-ghost text-sm" @click="cancelRev">{{ $t('Cancel ({0} s)', [rev.waited]) }}</button>
-              <button type="button" class="btn-primary text-sm" :disabled="busyAny" @click="reviewDoc"><ic :name="rev.busy ? 'spinner' : 'check'" :class="['size-4', rev.busy && 'animate-spin']"></ic>{{ rev.busy ? $t('Reviewing…') : $t('Review') }}</button>
-            </div>
-            <p v-if="rev.busy" class="mt-2 text-xs text-muted dark:text-night-muted">{{ $t('A careful review reads the cited pages one by one and can take several minutes.') }}</p>
-            <p v-if="rev.error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ rev.error }}</p>
-          </div>
-          <p class="text-xs text-muted dark:text-night-muted">{{ $t('In “Preview”, point at a paragraph (or tap it) to change it by hand, rewrite it with {ai}, add a paragraph after it or remove it.') }}</p>
+      <div class="mx-auto min-w-0 max-w-3xl flex-1 pb-[50vh] pt-8">
+        <div ref="docTop" class="scroll-mt-20"></div>
+        <!-- The title: a click = change (changes the line "# ..." in the text) -->
+        <input v-if="titleEdit!==null" ref="titleInput" v-model="titleEdit" :aria-label="$t('Title')" @keydown.enter.prevent="saveTitle" @keydown.esc.prevent="titleEdit=null" @blur="saveTitle"
+               class="w-full rounded-2xl border border-sage-400 bg-panel px-3 py-1 font-serif text-3xl font-semibold leading-tight tracking-tight outline-none dark:bg-night-panel sm:text-4xl">
+        <h1 v-else class="cursor-text rounded-xl font-serif text-3xl font-semibold leading-tight tracking-tight outline-none transition hover:bg-ink/[.03] focus-visible:ring-2 focus-visible:ring-sage-400 dark:hover:bg-white/5 sm:text-4xl"
+            tabindex="0" :title="$t('Click to change the title')" @click="startTitle" @keydown.enter.prevent="startTitle">{{ docTitle || $t('Untitled text') }}</h1>
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <span class="chip bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic :name="doc.mode==='local' ? 'search' : doc.mode==='blank' ? 'pen' : 'sparkle'" class="size-3"></ic>{{ genreLabel(ed.genre) }} · {{ modeLabel(doc.mode) }}</span>
+          <span class="chip text-muted dark:text-night-muted tabular-nums">{{ $t('{0} words', [wordsN]) }}</span>
+          <!-- The file name: changed apart from the title -->
+          <span v-if="fileEdit!==null" class="chip border border-sage-400 bg-panel !py-0.5 dark:bg-night-panel">
+            <span class="text-muted">drafts/</span><input ref="fileInput" v-model="fileEdit" :aria-label="$t('The file name')" class="w-48 bg-transparent text-xs outline-none" @keydown.enter.prevent="saveFile" @keydown.esc.prevent="fileEdit=null" @blur="saveFile"><span class="text-muted">.md</span>
+          </span>
+          <button v-else type="button" class="chip border border-line text-muted hover:text-ink dark:border-night-line" :title="$t('Click to change the file name')" @click="startFile"><ic name="file" class="size-3"></ic>{{ doc.path }}<ic name="pen" class="size-3 opacity-60"></ic></button>
         </div>
-        <p v-if="cont.note" class="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic name="check" class="size-4 shrink-0"></ic><span class="flex-1">{{ cont.note }}</span><button v-if="undoStack.length" type="button" class="underline" @click="undo">{{ $t('Undo the addition') }}</button></p>
-        <p v-if="rev.note" class="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic name="check" class="size-4 shrink-0"></ic><span class="flex-1">{{ rev.note }}</span><button v-if="undoStack.length" type="button" class="underline" @click="undo">{{ $t('Undo the review') }}</button></p>
+
+        <div v-for="(w,i) in warnings" :key="i" class="mt-4 flex gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic><span class="flex-1">{{ w }}</span><button class="shrink-0 opacity-70 hover:opacity-100" @click="warnings.splice(i,1)" :aria-label="$t('Hide')"><ic name="x" class="size-4"></ic></button></div>
+        <p v-if="saveError" class="mt-4 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic><span class="flex-1">{{ $t('The last changes are not saved: {0}', [saveError]) }}</span><button type="button" class="underline" @click="saveNow()">{{ $t('Try again') }}</button></p>
+
+        <textarea v-if="mode==='edit'" ref="raw" v-model="body" spellcheck="true" :aria-label="$t('The text in Markdown')" class="mt-6 min-h-[70vh] w-full resize-y rounded-3xl border border-line bg-panel p-5 font-mono text-[14px] leading-relaxed outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
+        <p v-if="mode==='edit'" class="mt-2 text-xs text-muted dark:text-night-muted">{{ $t('Markdown. Every change is saved by itself; a version is kept in drafts/.history/ every few minutes and with Ctrl+S. The file can also be edited outside the library.') }}</p>
+
+        <!-- Review by paragraphs: every paragraph is changed by hand or with the model, a new one can be inserted after each -->
+        <div v-else class="reading mt-8">
+          <div v-for="s in [{ head: true, i: -1 }, ...shownBlocks]" :key="s.head ? 'head' : s.start + ':' + s.i" :id="s.head ? null : 'wblk-' + s.i"
+               :class="['group relative scroll-mt-20 rounded-2xl transition', !s.head && '-mx-3 px-3 py-1', s.heading && '!mt-10', s.fresh && 'bg-sage-50 ring-1 ring-sage-200 dark:bg-sage-900/30 dark:ring-sage-800']"
+               @click="!s.head && (active = s.i)">
+            <!-- the beginning: a new paragraph after the title -->
+            <template v-if="s.head">
+              <button v-if="shownBlocks.length && !isOpen('ins', s)" type="button" class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-sans text-xs text-muted transition hover:bg-ink/5 hover:text-ink disabled:opacity-50 dark:text-night-muted dark:hover:bg-white/10 dark:hover:text-night-ink" :disabled="busyAny" @click="openBlock('ins', s)"><ic name="plus" class="size-3.5"></ic>{{ $t('Add a paragraph at the beginning') }}</button>
+              <p v-if="!shownBlocks.length && !isOpen('ins', s)" class="font-sans text-sm text-muted dark:text-night-muted">{{ $t('The text is empty.') }} <button type="button" class="underline" @click="openBlock('ins', s)">{{ $t('Write the first paragraph') }}</button> {{ $t('or switch to “Editing”.') }}</p>
+            </template>
+
+            <!-- the paragraph: a manual change -->
+            <div v-else-if="isOpen('edit', s)" class="font-sans text-sm" @click.stop>
+              <textarea data-blk-focus v-model="blk.text" :rows="Math.min(18, Math.max(3, Math.ceil(blk.text.length / 75) + blk.text.split('\n').length))" :aria-label="$t('The paragraph in Markdown')" @keydown.ctrl.enter.prevent="applyEdit(s)" @keydown.esc.prevent="closeBlock"
+                        class="w-full resize-y rounded-2xl border border-sage-400 bg-panel p-3 font-mono text-[14px] leading-relaxed outline-none dark:bg-night-panel"></textarea>
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <span class="text-xs text-muted dark:text-night-muted">{{ $t('Markdown. Ctrl+Enter applies, Esc cancels. An empty paragraph is removed.') }}</span>
+                <span class="flex-1"></span>
+                <button type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
+                <button type="button" class="btn-primary text-sm" @click="applyEdit(s)"><ic name="check" class="size-4"></ic>{{ $t('Apply') }}</button>
+              </div>
+            </div>
+            <template v-else>
+              <div class="blk" v-html="s.html"></div>
+              <!-- the buttons sit above the paragraph, so that they do not cover its first line -->
+              <div v-if="!busyAny" :class="['absolute -top-8 right-1 z-10 flex gap-0.5 rounded-full border border-line bg-panel p-0.5 font-sans shadow-soft transition dark:border-night-line dark:bg-night-panel', active===s.i ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100']">
+                <button type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-ink/5 hover:text-ink dark:hover:bg-white/10 dark:hover:text-night-ink" :title="$t('Change by hand')" :aria-label="$t('Change by hand')" @click.stop="openBlock('edit', s)"><ic name="pen" class="size-3.5"></ic></button>
+                <button v-if="!s.heading && !s.bib" type="button" class="grid size-7 place-items-center rounded-full text-sage-600 hover:bg-sage-50 dark:text-sage-200 dark:hover:bg-sage-900/40" :title="$t('Rewrite with {ai}')" :aria-label="$t('Rewrite with {ai}')" @click.stop="openBlock('ai', s)"><ic name="sparkle" class="size-3.5"></ic></button>
+                <button v-if="!s.bib" type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-ink/5 hover:text-ink dark:hover:bg-white/10 dark:hover:text-night-ink" :title="$t('Add a paragraph after it')" :aria-label="$t('Add a paragraph after it')" @click.stop="openBlock('ins', s)"><ic name="plus" class="size-3.5"></ic></button>
+                <button type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-clay-100 hover:text-clay-500 dark:hover:bg-clay-500/15" :title="$t('Remove')" :aria-label="$t('Remove')" @click.stop="removeBlock(s)"><ic name="trash" class="size-3.5"></ic></button>
+              </div>
+            </template>
+
+            <!-- rewriting with the model -->
+            <div v-if="isOpen('ai', s)" class="mt-3 rounded-2xl border border-line bg-panel p-3 font-sans text-sm dark:border-night-line dark:bg-night-panel" @click.stop>
+              <label class="text-xs text-muted dark:text-night-muted" :for="'blk-ai-' + s.i">{{ $t('How should {ai} change it? (optional; without guidance it makes the paragraph clearer and better connected)') }}</label>
+              <textarea :id="'blk-ai-' + s.i" data-blk-focus v-model="blk.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. shorter, with an example, more vivid, closer to the sources')" @keydown.ctrl.enter.prevent="aiBlock('rewrite', s)"
+                        class="mt-1 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <span class="text-xs text-muted dark:text-night-muted">{{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }} · {{ levelLabel(ed.level) }}</span>
+                <span class="flex-1"></span>
+                <button v-if="blk.busy" type="button" class="btn-ghost text-sm" @click="cancelBlock">{{ $t('Cancel ({0} s)', [blk.waited]) }}</button>
+                <button v-else type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
+                <button type="button" class="btn-primary text-sm" :disabled="blk.busy" @click="aiBlock('rewrite', s)"><ic :name="blk.busy ? 'spinner' : 'sparkle'" :class="['size-4', blk.busy && 'animate-spin']"></ic>{{ blk.busy ? $t('Writing…') : $t('Rewrite') }}</button>
+              </div>
+              <p v-if="blk.error" class="mt-2 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ blk.error }}</p>
+            </div>
+
+            <!-- a new paragraph after this one (or at the beginning): your own text or from the model -->
+            <div v-if="isOpen('ins', s)" class="mt-3 rounded-2xl border border-line bg-panel p-3 font-sans text-sm dark:border-night-line dark:bg-night-panel" @click.stop>
+              <div class="flex w-max rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Who writes the paragraph')">
+                <button type="button" :aria-pressed="blk.own" @click="blk.own=true" :class="['rounded-full px-3 py-1 text-sm transition', blk.own ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ $t('I write it') }}</button>
+                <button type="button" :aria-pressed="!blk.own" @click="blk.own=false" :class="['rounded-full px-3 py-1 text-sm transition', !blk.own ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ $t('{ai} writes it') }}</button>
+              </div>
+              <template v-if="blk.own">
+                <textarea data-blk-focus v-model="blk.text" rows="4" :aria-label="$t('The new paragraph')" :placeholder="$t('The new paragraph. Markdown works: ## for a heading, - for a list.')" @keydown.ctrl.enter.prevent="insertOwn(s.head ? null : s)" @keydown.esc.prevent="closeBlock"
+                          class="mt-2 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 font-serif text-[16px] leading-relaxed outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <span class="text-xs text-muted dark:text-night-muted">{{ $t('Ctrl+Enter adds it.') }}</span>
+                  <span class="flex-1"></span>
+                  <button type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
+                  <button type="button" class="btn-primary text-sm" :disabled="!blk.text.trim()" @click="insertOwn(s.head ? null : s)"><ic name="plus" class="size-4"></ic>{{ $t('Add') }}</button>
+                </div>
+              </template>
+              <template v-else>
+                <textarea data-blk-focus v-model="blk.instruction" rows="2" maxlength="1000" :aria-label="$t('What should the new paragraph say?')" :placeholder="$t('What should the new paragraph say? (optional; without guidance {ai} adds what is most needed here)')" @keydown.ctrl.enter.prevent="aiBlock('insert', s.head ? null : s)"
+                          class="mt-2 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Length of the addition')">
+                    <button v-for="w in [{n:80,l:$t('Brief')},{n:150,l:$t('Moderate')},{n:300,l:$t('Long')}]" :key="w.n" type="button" @click="blk.words=w.n" :aria-pressed="blk.words===w.n"
+                            :class="['rounded-full px-3 py-1 text-sm transition', blk.words===w.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ w.l }}</button>
+                  </div>
+                  <span class="text-xs text-muted dark:text-night-muted">{{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }} · {{ levelLabel(ed.level) }}</span>
+                  <span class="flex-1"></span>
+                  <button v-if="blk.busy" type="button" class="btn-ghost text-sm" @click="cancelBlock">{{ $t('Cancel ({0} s)', [blk.waited]) }}</button>
+                  <button v-else type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
+                  <button type="button" class="btn-primary text-sm" :disabled="blk.busy" @click="aiBlock('insert', s.head ? null : s)"><ic :name="blk.busy ? 'spinner' : 'sparkle'" :class="['size-4', blk.busy && 'animate-spin']"></ic>{{ blk.busy ? $t('Writing…') : $t('Write') }}</button>
+                </div>
+              </template>
+              <p v-if="blk.error" class="mt-2 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ blk.error }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Help from the model: a floating button at the bottom right opens the panel on the right -->
+    <button v-if="doc && !ed.open" type="button" class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 rounded-full bg-sage-600 px-5 py-3 text-sm font-medium text-white shadow-lift transition hover:-translate-y-0.5 hover:bg-sage-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-300" aria-controls="write-help" :aria-expanded="ed.open" @click="toggleHelp">
+      <ic :name="busyAny ? 'spinner' : 'sparkle'" :class="['size-4', busyAny && 'animate-spin']"></ic>{{ $t('Help from {ai}') }}
+    </button>
+    <transition enter-from-class="translate-x-full" leave-to-class="translate-x-full" enter-active-class="transition duration-200" leave-active-class="transition duration-150">
+    <aside v-if="doc && ed.open" id="write-help" class="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-line bg-paper shadow-lift dark:border-night-line dark:bg-night sm:w-[440px]" :aria-label="$t('Help from {ai}')">
+      <div class="flex items-center gap-2 border-b border-line px-4 py-3 dark:border-night-line">
+        <ic :name="busyAny ? 'spinner' : 'sparkle'" :class="['size-4 text-sage-600', busyAny && 'animate-spin']"></ic>
+        <span class="text-sm font-semibold">{{ $t('Help from {ai}') }}</span>
+        <span class="min-w-0 flex-1 truncate text-xs text-muted dark:text-night-muted">· {{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }}</span>
+        <button type="button" class="btn-ghost !p-1.5 text-muted" :title="$t('Close')" :aria-label="$t('Close')" @click="toggleHelp"><ic name="x" class="size-4"></ic></button>
+      </div>
+      <div class="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-4">
+        <p v-if="cont.note" class="flex flex-wrap items-center gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic name="check" class="size-4 shrink-0"></ic><span class="flex-1">{{ cont.note }}</span><button v-if="undoStack.length" type="button" class="underline" @click="undo">{{ $t('Undo the addition') }}</button></p>
+        <p v-if="rev.note" class="flex flex-wrap items-center gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic name="check" class="size-4 shrink-0"></ic><span class="flex-1">{{ rev.note }}</span><button v-if="undoStack.length" type="button" class="underline" @click="undo">{{ $t('Undo the review') }}</button></p>
+        <div>
+          <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('Kind of text') }}</p>
+          <div class="mt-1.5 flex flex-wrap gap-1.5" role="radiogroup" :aria-label="$t('Kind of text')">
+            <button v-for="g in kindList" :key="g.id" type="button" role="radio" :aria-checked="ed.genre===g.id" :title="g.hint" @click="ed.genre=g.id"
+                    :class="['chip border px-3 py-1 text-xs transition', ed.genre===g.id ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 hover:border-sage-200 dark:border-night-line dark:text-night-ink/70']">{{ g.label }}</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('{ai} level')">
+            <button v-for="l in aiLevels" :key="l.id" type="button" role="radio" :aria-checked="ed.level===l.id" :title="hints[l.id]" @click="setEdLevel(l.id)"
+                    :class="['rounded-full px-3 py-1 text-sm transition', ed.level===l.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ l.label }}</button>
+          </div>
+          <div class="flex flex-wrap rounded-3xl border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('Creativity')">
+            <button v-for="c in CREATIVITY" :key="c.n" type="button" role="radio" :aria-checked="ed.creativity===c.n" :title="c.label + ': ' + c.hint" @click="ed.creativity=c.n"
+                    :class="['rounded-full px-2.5 py-1 text-sm transition', ed.creativity===c.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ c.n }}<span v-if="ed.creativity===c.n"> · {{ c.label }}</span></button>
+          </div>
+        </div>
+        <p class="text-xs text-muted dark:text-night-muted">{{ edCreatInfo.hint }} {{ isStory ? $t('In fiction the level also sets how freely the plot and the characters are invented.') : $t('At every level the facts and the citations come only from the library.') }}</p>
+
+        <div>
+          <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('What {ai} uses for this text') }}</p>
+          <p v-if="!scope.areas.length && !scope.focus.length && !picked.length" class="mt-1 text-xs text-muted dark:text-night-muted">{{ $t('No limits: {ai} looks in the whole library. Choose areas or topics below, or pages in the graph, to narrow it.') }}</p>
+          <scope-bar class="mt-1.5 block" :q="scopeQ" :pages="pages"></scope-bar>
+          <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+            <span class="text-muted dark:text-night-muted">{{ picked.length ? $t('Pages chosen in the graph:') : $t('No pages chosen one by one.') }}</span>
+            <span v-for="p in pickedPages" :key="p.slug" :class="['chip border border-sage-300 bg-sage-50 px-2 py-0.5 text-sage-700 dark:border-sage-700 dark:bg-sage-900/40 dark:text-sage-200', p.missing && 'line-through opacity-60']">{{ p.title }}<button type="button" class="opacity-70 hover:opacity-100" :aria-label="$t('Remove {0}', [p.title])" @click="picked = picked.filter((x) => x !== p.slug)"><ic name="x" class="size-3"></ic></button></span>
+            <button type="button" class="chip border border-line text-muted hover:text-ink dark:border-night-line" @click="pickOpen=true"><ic name="graph" class="size-3"></ic>{{ $t('Choose in the graph') }}</button>
+          </div>
+          <p v-if="citedPages.length" class="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted dark:text-night-muted">
+            <span>{{ $t('Cited in the text:') }}</span>
+            <a v-for="c in citedPages" :key="c.slug" :href="'#/p/'+encodeURIComponent(c.slug)" :class="['chip border border-line px-2 py-0.5 hover:border-sage-300 dark:border-night-line', c.missing && 'line-through opacity-60']">{{ c.title }}</a>
+          </p>
+        </div>
+
+        <div class="border-t border-line pt-4 dark:border-night-line">
+          <label class="text-sm font-medium" for="cont-ins">{{ $t('Continue the text') }}</label>
+          <p class="text-xs text-muted dark:text-night-muted">{{ $t('What should it add? (optional; without guidance {ai} adds the most valuable thing that is missing)') }}</p>
+          <textarea id="cont-ins" v-model="cont.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. add a section on the role of the alliance system')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-panel px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Length of the addition')">
+              <button v-for="w in [{n:300,l:$t('Brief')},{n:600,l:$t('Moderate')},{n:1200,l:$t('Long')}]" :key="w.n" type="button" @click="cont.words=w.n" :aria-pressed="cont.words===w.n"
+                      :class="['rounded-full px-3 py-1 text-sm transition', cont.words===w.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ w.l }}</button>
+            </div>
+            <span class="flex-1"></span>
+            <button v-if="cont.busy" type="button" class="btn-ghost text-sm" @click="cancelCont">{{ $t('Cancel ({0} s)', [cont.waited]) }}</button>
+            <button type="button" class="btn-primary text-sm" :disabled="busyAny" @click="continueDoc"><ic name="sparkle" class="size-4"></ic>{{ cont.busy ? $t('Writing…') : $t('Continue') }}</button>
+          </div>
+          <p v-if="cont.error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ cont.error }}</p>
+        </div>
+
+        <!-- Review with the wiki (the wiki-review skill) -->
+        <div class="border-t border-line pt-4 dark:border-night-line">
+          <label class="text-sm font-medium" for="rev-ins">{{ $t('Review with the wiki') }}</label>
+          <p class="text-xs text-muted dark:text-night-muted">{{ $t('{ai} checks every citation against the page in the original, corrects the APA references, supports claims that have no source and makes the sentences read naturally. Nothing is invented: what only you know is marked [FILL IN: …].') }}</p>
+          <textarea id="rev-ins" v-model="rev.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. check the page numbers and shorten the long sentences (optional)')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-panel px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('What the review does')">
+              <button v-for="m in [{id:'fix',l:$t('Correct the text'),h:$t('The corrected text goes into the editor for you to check; a report says what changed.')},{id:'report',l:$t('Report only'),h:$t('The text is not changed: you get an assessment and a list of problems with their sources.')}]" :key="m.id" type="button" role="radio" :aria-checked="rev.mode===m.id" :title="m.h" @click="setRevMode(m.id)"
+                      :class="['rounded-full px-3 py-1 text-sm transition', rev.mode===m.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ m.l }}</button>
+            </div>
+            <span class="flex-1"></span>
+            <button v-if="rev.busy" type="button" class="btn-ghost text-sm" @click="cancelRev">{{ $t('Cancel ({0} s)', [rev.waited]) }}</button>
+            <button type="button" class="btn-primary text-sm" :disabled="busyAny" @click="reviewDoc"><ic :name="rev.busy ? 'spinner' : 'check'" :class="['size-4', rev.busy && 'animate-spin']"></ic>{{ rev.busy ? $t('Reviewing…') : $t('Review') }}</button>
+          </div>
+          <p v-if="rev.busy" class="mt-2 text-xs text-muted dark:text-night-muted">{{ $t('A careful review reads the cited pages one by one and can take several minutes.') }}</p>
+          <p v-if="rev.error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ rev.error }}</p>
+        </div>
         <!-- The report of the review: also kept in drafts/.reviews/ -->
-        <div v-if="rev.report" class="mt-3 rounded-2xl border border-line p-4 dark:border-night-line">
+        <div v-if="rev.report" class="rounded-2xl border border-line p-4 dark:border-night-line">
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" class="flex items-center gap-2 text-left text-sm font-semibold" :aria-expanded="rev.open" @click="rev.open=!rev.open"><ic name="file" class="size-4 text-sage-600"></ic>{{ $t('Review report') }}<ic name="chevron" :class="['size-4 text-muted', rev.open ? '-rotate-90' : 'rotate-90']"></ic></button>
             <button v-if="rev.reportPath" type="button" class="chip border border-line text-xs text-muted hover:text-ink dark:border-night-line" :title="$t('Copy the path')" @click="$root.copy(rev.reportPath)">{{ rev.reportPath }}</button>
@@ -3383,95 +3459,285 @@ npm run restore -- /path/to/copy --apply</pre>
           </div>
           <div v-if="rev.open" class="reading mt-3 text-[15px]" v-html="reviewHtml"></div>
         </div>
-      </section>
+        <p class="text-xs text-muted dark:text-night-muted">{{ $t('In “Preview”, point at a paragraph (or tap it) to change it by hand, rewrite it with {ai}, add a paragraph after it or remove it.') }}</p>
+      </div>
+    </aside>
+    </transition>
 
-      <textarea v-if="mode==='edit'" ref="raw" v-model="body" spellcheck="true" :aria-label="$t('The text in Markdown')" class="mt-3 min-h-[70vh] w-full resize-y rounded-3xl border border-line bg-panel p-5 font-mono text-[14px] leading-relaxed outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
-      <p v-if="mode==='edit'" class="mt-2 text-xs text-muted dark:text-night-muted">{{ $t('Markdown. Ctrl+S saves. On every save the previous version is kept in drafts/.history/. The file can also be edited outside the library.') }}</p>
-
-      <!-- Review by paragraphs: every paragraph is changed by hand or with the model, a new one can be inserted after each -->
-      <div v-else class="reading mt-6 max-w-3xl">
-        <div v-for="s in [{ head: true, i: -1 }, ...shownBlocks]" :key="s.head ? 'head' : s.start + ':' + s.i"
-             :class="['group relative rounded-2xl transition', !s.head && '-mx-3 px-3 py-1', s.heading && '!mt-10', s.fresh && 'bg-sage-50 ring-1 ring-sage-200 dark:bg-sage-900/30 dark:ring-sage-800']"
-             @click="!s.head && (active = s.i)">
-          <!-- the beginning: a new paragraph after the title -->
-          <template v-if="s.head">
-            <button v-if="shownBlocks.length && !isOpen('ins', s)" type="button" class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-sans text-xs text-muted transition hover:bg-ink/5 hover:text-ink disabled:opacity-50 dark:text-night-muted dark:hover:bg-white/10 dark:hover:text-night-ink" :disabled="busyAny" @click="openBlock('ins', s)"><ic name="plus" class="size-3.5"></ic>{{ $t('Add a paragraph at the beginning') }}</button>
-            <p v-if="!shownBlocks.length && !isOpen('ins', s)" class="font-sans text-sm text-muted dark:text-night-muted">{{ $t('The text is empty.') }} <button type="button" class="underline" @click="openBlock('ins', s)">{{ $t('Write the first paragraph') }}</button> {{ $t('or switch to “Editing”.') }}</p>
-          </template>
-
-          <!-- the paragraph: a manual change -->
-          <div v-else-if="isOpen('edit', s)" class="font-sans text-sm" @click.stop>
-            <textarea data-blk-focus v-model="blk.text" :rows="Math.min(18, Math.max(3, Math.ceil(blk.text.length / 75) + blk.text.split('\n').length))" :aria-label="$t('The paragraph in Markdown')" @keydown.ctrl.enter.prevent="applyEdit(s)" @keydown.esc.prevent="closeBlock"
-                      class="w-full resize-y rounded-2xl border border-sage-400 bg-panel p-3 font-mono text-[14px] leading-relaxed outline-none dark:bg-night-panel"></textarea>
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <span class="text-xs text-muted dark:text-night-muted">{{ $t('Markdown. Ctrl+Enter applies, Esc cancels. An empty paragraph is removed.') }}</span>
-              <span class="flex-1"></span>
-              <button type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
-              <button type="button" class="btn-primary text-sm" @click="applyEdit(s)"><ic name="check" class="size-4"></ic>{{ $t('Apply') }}</button>
-            </div>
-          </div>
-          <template v-else>
-            <div class="blk" v-html="s.html"></div>
-            <div v-if="!busyAny" :class="['absolute -top-3 right-1 z-10 flex gap-0.5 rounded-full border border-line bg-panel p-0.5 font-sans shadow-soft transition dark:border-night-line dark:bg-night-panel', active===s.i ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100']">
-              <button type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-ink/5 hover:text-ink dark:hover:bg-white/10 dark:hover:text-night-ink" :title="$t('Change by hand')" :aria-label="$t('Change by hand')" @click.stop="openBlock('edit', s)"><ic name="pen" class="size-3.5"></ic></button>
-              <button v-if="!s.heading && !s.bib" type="button" class="grid size-7 place-items-center rounded-full text-sage-600 hover:bg-sage-50 dark:text-sage-200 dark:hover:bg-sage-900/40" :title="$t('Rewrite with {ai}')" :aria-label="$t('Rewrite with {ai}')" @click.stop="openBlock('ai', s)"><ic name="sparkle" class="size-3.5"></ic></button>
-              <button v-if="!s.bib" type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-ink/5 hover:text-ink dark:hover:bg-white/10 dark:hover:text-night-ink" :title="$t('Add a paragraph after it')" :aria-label="$t('Add a paragraph after it')" @click.stop="openBlock('ins', s)"><ic name="plus" class="size-3.5"></ic></button>
-              <button type="button" class="grid size-7 place-items-center rounded-full text-muted hover:bg-clay-100 hover:text-clay-500 dark:hover:bg-clay-500/15" :title="$t('Remove')" :aria-label="$t('Remove')" @click.stop="removeBlock(s)"><ic name="trash" class="size-3.5"></ic></button>
-            </div>
-          </template>
-
-          <!-- rewriting with the model -->
-          <div v-if="isOpen('ai', s)" class="mt-3 rounded-2xl border border-line bg-panel p-3 font-sans text-sm dark:border-night-line dark:bg-night-panel" @click.stop>
-            <label class="text-xs text-muted dark:text-night-muted" :for="'blk-ai-' + s.i">{{ $t('How should {ai} change it? (optional; without guidance it makes the paragraph clearer and better connected)') }}</label>
-            <textarea :id="'blk-ai-' + s.i" data-blk-focus v-model="blk.instruction" rows="2" maxlength="1000" :placeholder="$t('E.g. shorter, with an example, more vivid, closer to the sources')" @keydown.ctrl.enter.prevent="aiBlock('rewrite', s)"
-                      class="mt-1 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <span class="text-xs text-muted dark:text-night-muted">{{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }} · {{ levelLabel(ed.level) }}</span>
-              <span class="flex-1"></span>
-              <button v-if="blk.busy" type="button" class="btn-ghost text-sm" @click="cancelBlock">{{ $t('Cancel ({0} s)', [blk.waited]) }}</button>
-              <button v-else type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
-              <button type="button" class="btn-primary text-sm" :disabled="blk.busy" @click="aiBlock('rewrite', s)"><ic :name="blk.busy ? 'spinner' : 'sparkle'" :class="['size-4', blk.busy && 'animate-spin']"></ic>{{ blk.busy ? $t('Writing…') : $t('Rewrite') }}</button>
-            </div>
-            <p v-if="blk.error" class="mt-2 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ blk.error }}</p>
-          </div>
-
-          <!-- a new paragraph after this one (or at the beginning): your own text or from the model -->
-          <div v-if="isOpen('ins', s)" class="mt-3 rounded-2xl border border-line bg-panel p-3 font-sans text-sm dark:border-night-line dark:bg-night-panel" @click.stop>
-            <div class="flex w-max rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Who writes the paragraph')">
-              <button type="button" :aria-pressed="blk.own" @click="blk.own=true" :class="['rounded-full px-3 py-1 text-sm transition', blk.own ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ $t('I write it') }}</button>
-              <button type="button" :aria-pressed="!blk.own" @click="blk.own=false" :class="['rounded-full px-3 py-1 text-sm transition', !blk.own ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ $t('{ai} writes it') }}</button>
-            </div>
-            <template v-if="blk.own">
-              <textarea data-blk-focus v-model="blk.text" rows="4" :aria-label="$t('The new paragraph')" :placeholder="$t('The new paragraph. Markdown works: ## for a heading, - for a list.')" @keydown.ctrl.enter.prevent="insertOwn(s.head ? null : s)" @keydown.esc.prevent="closeBlock"
-                        class="mt-2 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 font-serif text-[16px] leading-relaxed outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-              <div class="mt-2 flex flex-wrap items-center gap-2">
-                <span class="text-xs text-muted dark:text-night-muted">{{ $t('Ctrl+Enter adds it.') }}</span>
-                <span class="flex-1"></span>
-                <button type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
-                <button type="button" class="btn-primary text-sm" :disabled="!blk.text.trim()" @click="insertOwn(s.head ? null : s)"><ic name="plus" class="size-4"></ic>{{ $t('Add') }}</button>
-              </div>
-            </template>
-            <template v-else>
-              <textarea data-blk-focus v-model="blk.instruction" rows="2" maxlength="1000" :aria-label="$t('What should the new paragraph say?')" :placeholder="$t('What should the new paragraph say? (optional; without guidance {ai} adds what is most needed here)')" @keydown.ctrl.enter.prevent="aiBlock('insert', s.head ? null : s)"
-                        class="mt-2 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
-              <div class="mt-2 flex flex-wrap items-center gap-2">
-                <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="group" :aria-label="$t('Length of the addition')">
-                  <button v-for="w in [{n:80,l:$t('Brief')},{n:150,l:$t('Moderate')},{n:300,l:$t('Long')}]" :key="w.n" type="button" @click="blk.words=w.n" :aria-pressed="blk.words===w.n"
-                          :class="['rounded-full px-3 py-1 text-sm transition', blk.words===w.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ w.l }}</button>
-                </div>
-                <span class="text-xs text-muted dark:text-night-muted">{{ genreLabel(ed.genre) }} · {{ $t('creativity {0} of 5', [ed.creativity]) }} · {{ levelLabel(ed.level) }}</span>
-                <span class="flex-1"></span>
-                <button v-if="blk.busy" type="button" class="btn-ghost text-sm" @click="cancelBlock">{{ $t('Cancel ({0} s)', [blk.waited]) }}</button>
-                <button v-else type="button" class="btn-ghost text-sm" @click="closeBlock">{{ $t('Cancel') }}</button>
-                <button type="button" class="btn-primary text-sm" :disabled="blk.busy" @click="aiBlock('insert', s.head ? null : s)"><ic :name="blk.busy ? 'spinner' : 'sparkle'" :class="['size-4', blk.busy && 'animate-spin']"></ic>{{ blk.busy ? $t('Writing…') : $t('Write') }}</button>
-              </div>
-            </template>
-            <p v-if="blk.error" class="mt-2 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ blk.error }}</p>
-          </div>
+    <!-- Choosing pages in the graph, from the editor -->
+    <div v-if="pickOpen" class="fixed inset-0 z-[55] flex items-center justify-center bg-ink/30 p-3 backdrop-blur-sm sm:p-6" @keydown.esc="pickOpen=false" @mousedown.self="pickOpen=false">
+      <div class="card flex max-h-full w-full max-w-6xl flex-col overflow-hidden !shadow-lift" role="dialog" aria-modal="true" aria-labelledby="pick-title">
+        <div class="flex items-center gap-2 border-b border-line px-5 py-3 dark:border-night-line">
+          <h2 id="pick-title" class="flex-1 font-serif text-xl font-semibold">{{ $t('What should the text rest on?') }}</h2>
+          <button type="button" class="btn-primary text-sm" @click="pickOpen=false"><ic name="check" class="size-4"></ic>{{ $t('Done') }}</button>
+        </div>
+        <div class="overflow-y-auto p-5">
+          <pick-graph v-model="picked" :pages="pages" :areas="scope.areas" :q="docTitle"></pick-graph>
         </div>
       </div>
-    </template>
+    </div>
   </template>
+</div>
+</script>
+
+<!-- ============================ A NEW TEXT: STEP BY STEP ============================ -->
+<script type="text/x-template" id="tpl-write-new">
+<div class="mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10">
+  <a href="#/write" class="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink dark:text-night-muted dark:hover:text-night-ink"><ic name="arrowLeft" class="size-4"></ic>{{ $t('My texts') }}</a>
+  <p class="eyebrow mt-5">{{ $t('New text') }}</p>
+  <h1 class="mt-1 font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{ stepTitle }}</h1>
+
+  <ol data-tour="write-steps" class="mt-5 flex flex-wrap gap-2 text-sm" :aria-label="$t('Steps')">
+    <li v-for="s in steps" :key="s.n">
+      <button type="button" :disabled="s.n > maxStep" :aria-current="step===s.n ? 'step' : null" @click="go(s.n)"
+              :class="['inline-flex items-center gap-2 rounded-full border px-3 py-1.5 transition disabled:cursor-default', step===s.n ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : s.n <= maxStep ? 'border-line text-ink/80 hover:border-sage-200 dark:border-night-line dark:text-night-ink/80' : 'border-line text-muted opacity-60 dark:border-night-line']">
+        <span :class="['grid size-5 place-items-center rounded-full text-[11px] font-semibold', step===s.n ? 'bg-sage-600 text-white' : s.n < step ? 'bg-sage-100 text-sage-700 dark:bg-sage-900/60 dark:text-sage-200' : 'bg-ink/5 dark:bg-white/10']">
+          <ic v-if="s.n < step" name="check" class="size-3"></ic><template v-else>{{ s.n }}</template>
+        </span>{{ s.label }}
+      </button>
+    </li>
+  </ol>
+
+  <!-- 1. The kind of text -->
+  <section v-if="step===1" class="mt-6">
+    <div data-tour="write-kind" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" :aria-label="$t('Kind of text')">
+      <button v-for="(k, n) in kindList" :key="k.id" type="button" role="radio" :aria-checked="genre===k.id && !blank" :data-step-focus="n===0 ? '' : null" @click="pickKind(k.id)"
+              :class="['card card-hover flex flex-col p-4 text-left transition', genre===k.id && !blank && '!border-sage-400 ring-1 ring-sage-200 dark:ring-sage-800']">
+        <span class="flex items-center gap-2">
+          <span class="grid size-8 shrink-0 place-items-center rounded-xl bg-sage-50 text-sage-600 dark:bg-sage-900/40 dark:text-sage-200"><ic :name="kindIcon(k)" class="size-4"></ic></span>
+          <span class="min-w-0 flex-1 truncate font-medium">{{ k.label }}</span>
+          <span v-if="k.own" class="chip shrink-0 border border-line text-[11px] text-muted dark:border-night-line">{{ $t('Your own') }}</span>
+        </span>
+        <span class="mt-2 block text-sm text-muted dark:text-night-muted">{{ k.hint }}</span>
+      </button>
+      <button data-tour="write-blank" type="button" role="radio" :aria-checked="blank" @click="pickBlank"
+              :class="['card card-hover flex flex-col border-dashed p-4 text-left transition', blank && '!border-sage-400 ring-1 ring-sage-200 dark:ring-sage-800']">
+        <span class="flex items-center gap-2">
+          <span class="grid size-8 shrink-0 place-items-center rounded-xl bg-ink/5 text-ink/70 dark:bg-white/10 dark:text-night-ink/80"><ic name="file" class="size-4"></ic></span>
+          <span class="font-medium">{{ $t('Blank document') }}</span>
+        </span>
+        <span class="mt-2 block text-sm text-muted dark:text-night-muted">{{ $t('An empty text that you write yourself, with the help of {ai} paragraph by paragraph when you want it.') }}</span>
+      </button>
+    </div>
+    <a href="#/settings/kinds" class="mt-4 inline-flex items-center gap-1.5 text-sm text-muted underline-offset-2 hover:text-ink hover:underline dark:text-night-muted dark:hover:text-night-ink"><ic name="gear" class="size-4"></ic>{{ $t('Create or change your own kinds of text') }}</a>
+  </section>
+
+  <!-- 2a. A blank document: the title and the file name -->
+  <form v-else-if="step===2 && blank" class="mt-6 max-w-2xl" @submit.prevent="createBlank">
+    <label class="text-sm font-medium" for="wn-title">{{ $t('The title of the document') }}</label>
+    <input id="wn-title" data-step-focus v-model="title" maxlength="200" :placeholder="$t('E.g. Notes on attachment theory')"
+           class="mt-1.5 w-full rounded-2xl border border-line bg-panel px-4 py-3 text-base outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel">
+    <label class="mt-5 block text-sm font-medium" for="wn-file">{{ $t('The file name') }} <span class="font-normal text-muted">{{ $t('(optional)') }}</span></label>
+    <div class="mt-1.5 flex items-center rounded-2xl border border-line bg-panel px-3 text-sm transition focus-within:border-sage-400 dark:border-night-line dark:bg-night-panel">
+      <span class="text-muted">drafts/</span>
+      <input id="wn-file" v-model="fileName" maxlength="80" :placeholder="autoFile" class="min-w-0 flex-1 bg-transparent px-1 py-2.5 outline-none">
+      <span class="text-muted">.md</span>
+    </div>
+    <p class="mt-1.5 text-xs text-muted dark:text-night-muted">{{ $t('It will be saved as drafts/{0}.md. Latin letters, digits and hyphens; without a name the date and the title are used. You can change it later in the editor.', [fileShown]) }}</p>
+    <p v-if="error" class="mt-4 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ error }}</p>
+    <div class="mt-6 flex flex-wrap gap-2">
+      <button type="button" class="btn-soft" @click="back"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Back') }}</button>
+      <button class="btn-primary" :disabled="!title.trim() || blankBusy"><ic :name="blankBusy ? 'spinner' : 'file'" :class="['size-4', blankBusy && 'animate-spin']"></ic>{{ $t('Open the document') }}</button>
+    </div>
+  </form>
+
+  <!-- 2. The topic -->
+  <form v-else-if="step===2" class="mt-6 max-w-3xl" @submit.prevent="topic.trim().length >= 4 && next()">
+    <p class="text-sm text-muted dark:text-night-muted"><span class="font-medium text-ink dark:text-night-ink">{{ kind.label }}.</span> {{ kind.hint }}</p>
+    <div class="relative mt-4">
+      <ic name="pen" class="pointer-events-none absolute left-4 top-4 size-4 text-muted"></ic>
+      <textarea data-step-focus v-model="topic" rows="3" maxlength="400" :placeholder="kind.ph" :aria-label="$t('The topic')" @keydown.ctrl.enter.prevent="topic.trim().length >= 4 && next()"
+                class="w-full resize-y rounded-3xl border border-line bg-panel py-3 pl-11 pr-4 text-base outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel"></textarea>
+    </div>
+    <p class="mt-2 text-xs text-muted dark:text-night-muted">{{ $t('The topic becomes the title of the text and guides the suggestions in the next step. A precise topic gives a focused text.') }}</p>
+    <div class="mt-6 flex flex-wrap gap-2">
+      <button type="button" class="btn-soft" @click="back"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Back') }}</button>
+      <button class="btn-primary" :disabled="topic.trim().length < 4">{{ $t('Forward') }}<ic name="arrowRight" class="size-4"></ic></button>
+    </div>
+  </form>
+
+  <!-- 3. What the text rests on: areas, topics and pages picked in the graph -->
+  <section v-else-if="step===3" class="mt-6">
+    <p class="max-w-3xl text-sm text-muted dark:text-night-muted">{{ $t('In a big area a general topic touches too many sources and the text spreads thin. Choose the areas and the topics, and for precision click the pages in the graph that the text must rest on.') }}</p>
+    <scope-bar class="mt-4 block" :q="topic" :pages="pages"></scope-bar>
+    <pick-graph class="mt-5" v-model="picked" :pages="pages" :areas="scope.areas" :q="topic"></pick-graph>
+    <p class="mt-4 flex gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-800 dark:bg-sage-900/40 dark:text-sage-200"><ic name="compass" class="mt-0.5 size-4 shrink-0"></ic>{{ scopeLine }}</p>
+    <div class="mt-6 flex flex-wrap gap-2">
+      <button type="button" class="btn-soft" @click="back"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Back') }}</button>
+      <button type="button" data-step-focus class="btn-primary" @click="next">{{ $t('Forward') }}<ic name="arrowRight" class="size-4"></ic></button>
+    </div>
+  </section>
+
+  <!-- 4. Who writes, the volume, the creativity and sample sentences -->
+  <form v-else-if="step===4" class="mt-6 max-w-3xl" @submit.prevent="create">
+    <p class="text-sm font-medium">{{ $t('Who writes the text') }}</p>
+    <div data-tour="write-who" class="mt-2 flex flex-wrap items-center gap-2" role="radiogroup" :aria-label="$t('Who writes the text')">
+      <button v-for="(l, n) in LEVELS" :key="l.id" type="button" role="radio" :aria-checked="level===l.id" :title="hints[l.id]" :data-step-focus="n===0 ? '' : null" @click="setLevel(l.id)"
+              :class="['chip border px-3 py-1 transition', level===l.id ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 hover:border-sage-200 dark:border-night-line dark:text-night-ink/70']">
+        <ic :name="l.id==='local' ? 'search' : 'sparkle'" class="size-3"></ic>{{ l.id==='local' ? $t('Quick draft') : l.label }}
+      </button>
+    </div>
+    <p class="mt-2 text-xs text-muted dark:text-night-muted">{{ hints[level] }}</p>
+
+    <div v-if="level!=='local'" class="mt-5 grid gap-5 rounded-3xl border border-line p-4 dark:border-night-line">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-sm font-medium">{{ $t('Volume') }}</span>
+        <button v-for="(n,k) in {short:$t('Short · ~800 words'), medium:$t('Medium · ~1500'), long:$t('Long · ~3000')}" :key="k" type="button" @click="setLength(k)" :aria-pressed="length===k"
+                :class="['chip border px-3 py-1 text-xs transition', length===k ? 'border-sage-500 bg-sage-50 text-sage-700 dark:bg-sage-900/40 dark:text-sage-200' : 'border-line text-ink/70 dark:border-night-line dark:text-night-ink/70']">{{ n }}</button>
+      </div>
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm font-medium">{{ $t('Creativity') }}</span>
+          <div class="flex flex-wrap rounded-3xl border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('Creativity')">
+            <button v-for="c in CREATIVITY" :key="c.n" type="button" role="radio" :aria-checked="creativity===c.n" :title="c.hint" @click="setCreativity(c.n)"
+                    :class="['rounded-full px-3 py-1 text-xs transition', creativity===c.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ c.n }} · {{ c.label }}</button>
+          </div>
+        </div>
+        <p class="mt-1.5 text-xs text-muted dark:text-night-muted">{{ creatInfo.hint }} {{ isStory ? $t('In fiction the level also sets how freely the plot and the characters are invented.') : $t('At every level the facts and the citations come only from the library.') }}</p>
+      </div>
+      <div>
+        <label class="text-sm font-medium" for="voice">{{ $t('Sample sentences: how the text should sound') }} <span class="font-normal text-muted">{{ $t('(optional)') }}</span></label>
+        <textarea id="voice" v-model="voice" rows="4" @input="saveVoice" :placeholder="$t('Paste 3 or 4 sentences of your own: {ai} will follow their tone and rhythm without copying them. They are remembered for next time.')"
+                  class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+      </div>
+    </div>
+
+    <p class="mt-4 text-xs text-muted dark:text-night-muted"><span class="font-medium">{{ kind.label }}</span> · {{ topic }} · {{ scopeLine }}</p>
+    <p v-if="langNote" class="mt-4 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ langNote }}</p>
+    <div class="mt-5 flex flex-wrap items-center gap-2">
+      <button type="button" class="btn-soft" :disabled="loading" @click="back"><ic name="arrowLeft" class="size-4"></ic>{{ $t('Back') }}</button>
+      <button class="btn-primary !py-3" :disabled="topic.trim().length < 4 || loading"><ic :name="loading ? 'spinner' : (level==='local' ? 'pen' : 'sparkle')" :class="['size-4', loading && 'animate-spin']"></ic>{{ level==='local' ? $t('Compose a draft') : $t('Write with {ai}') }}</button>
+      <button v-if="loading && level!=='local'" type="button" class="btn-soft !py-3" @click="cancel"><ic name="x" class="size-4"></ic>{{ $t('Cancel') }}</button>
+      <span v-if="loading && level!=='local'" class="text-sm text-muted dark:text-night-muted">{{ $t('{ai} ({0} model) is reading the library and writing… {1} s', [levelLabel(level).toLowerCase(), waited]) }}</span>
+    </div>
+    <p v-if="error" class="mt-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ error }}</p>
+    <p class="mt-3 text-xs text-muted dark:text-night-muted">{{ $t('Citations are converted automatically to APA 7, and the bibliography contains only the sources actually cited.') }}</p>
+  </form>
+</div>
+</script>
+
+<!-- ============================ THE GRAPH FOR CHOOSING PAGES ============================ -->
+<script type="text/x-template" id="tpl-pick-graph">
+<div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_19rem]">
+  <div class="relative h-[440px] overflow-hidden rounded-3xl border border-line bg-panel dark:border-night-line dark:bg-night-panel sm:h-[500px]">
+    <canvas ref="canvas" class="absolute inset-0 size-full cursor-grab touch-none active:cursor-grabbing" role="img" :aria-label="$t('Graph of the pages. Click a point to include the page in the text or to leave it out; the list on the side does the same.')"></canvas>
+    <p class="pointer-events-none absolute inset-x-3 top-3 text-xs text-muted dark:text-night-muted">{{ $t('{0} of {1} pages shown · click = include or leave out · drag = move · wheel = zoom', [visible.length, candidates.length]) }}</p>
+    <div v-if="hover" class="card pointer-events-none absolute z-10 max-w-[16rem] px-3 py-1.5 text-sm" :style="{ left: Math.min(hover.x + 14, 9999) + 'px', top: hover.y + 14 + 'px' }">
+      <span class="font-medium">{{ hover.title }}</span> <span class="text-xs text-muted">· {{ typeInfo(hover.type).label }}</span>
+      <span class="block text-xs text-muted">{{ chosen.has(hover.id) ? $t('Included. A click leaves it out.') : $t('A click includes it.') }}</span>
+    </div>
+    <p v-if="!loaded" class="absolute inset-0 grid place-items-center text-sm text-muted">{{ $t('Loading…') }}</p>
+    <p v-else-if="!visible.length" class="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted">{{ $t('Nothing to show here. Choose another area or search for a page on the right.') }}</p>
+    <div class="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted dark:text-night-muted">
+      <span class="flex items-center gap-1"><span class="size-2.5 rounded-full bg-sage-600 ring-2 ring-sage-200 dark:bg-sage-300"></span>{{ $t('included') }}</span>
+      <span v-for="t in ['source','concept','entity','topic','comparison']" :key="t" class="flex items-center gap-1"><span class="size-2 rounded-full" :style="{ background: TYPES[t]?.hex }"></span>{{ typeInfo(t).plural }}</span>
+    </div>
+  </div>
+  <div class="min-w-0">
+    <div class="relative">
+      <ic name="search" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted"></ic>
+      <input v-model="find" type="search" :placeholder="$t('Search a page by its title…')" :aria-label="$t('Search a page by its title…')" class="w-full rounded-full border border-line bg-panel py-2 pl-9 pr-3 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night-panel">
+    </div>
+    <p class="mt-3 text-xs font-medium text-muted dark:text-night-muted">{{ find.trim().length >= 2 ? $t('Found') : $t('Suggested for the topic') }}</p>
+    <ul class="scrollbar-thin mt-1 max-h-56 space-y-0.5 overflow-y-auto">
+      <li v-for="p in listShown" :key="p.slug">
+        <button type="button" role="checkbox" :aria-checked="chosen.has(p.slug)" @click="toggle(p.slug)" class="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-sm transition hover:bg-ink/5 dark:hover:bg-white/5">
+          <span :class="['grid size-4 shrink-0 place-items-center rounded border', chosen.has(p.slug) ? 'border-sage-600 bg-sage-600 text-white' : 'border-line dark:border-night-line']"><ic v-if="chosen.has(p.slug)" name="check" class="size-3"></ic></span>
+          <span :class="['grid size-5 shrink-0 place-items-center rounded-md', typeInfo(p.type).soft]"><ic :name="typeInfo(p.type).icon" class="size-3"></ic></span>
+          <span class="min-w-0 flex-1 truncate">{{ p.title }}</span>
+        </button>
+      </li>
+      <li v-if="!listShown.length" class="px-2 py-1.5 text-xs text-muted">{{ find.trim().length >= 2 ? $t('Nothing matches the search.') : $t('Everything suggested is already included.') }}</li>
+    </ul>
+    <div class="mt-4 border-t border-line pt-3 dark:border-night-line">
+      <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('Included: {0}', [modelValue.length]) }}</p>
+      <div class="mt-1.5 flex flex-wrap gap-1.5">
+        <span v-for="p in chosenPages" :key="p.slug" :class="['chip border border-sage-300 bg-sage-50 px-2 py-0.5 text-xs text-sage-700 dark:border-sage-700 dark:bg-sage-900/40 dark:text-sage-200', p.missing && 'line-through opacity-60']">{{ p.title }}<button type="button" class="opacity-70 hover:opacity-100" :aria-label="$t('Remove {0}', [p.title])" @click="toggle(p.slug)"><ic name="x" class="size-3"></ic></button></span>
+        <span v-if="!modelValue.length" class="text-xs text-muted dark:text-night-muted">{{ $t('No pages chosen: the areas and the topics decide.') }}</span>
+      </div>
+      <div v-if="modelValue.length" class="mt-2 flex flex-wrap gap-1.5">
+        <button type="button" class="btn-ghost !px-2 !py-1 text-xs" :title="$t('Adds the pages on the screen that are linked to the included ones')" @click="addNear"><ic name="link" class="size-3.5"></ic>{{ $t('Add the linked pages') }}</button>
+        <button type="button" class="btn-ghost !px-2 !py-1 text-xs text-muted" @click="clear"><ic name="x" class="size-3.5"></ic>{{ $t('Clear') }}</button>
+      </div>
+      <p class="mt-3 text-xs text-muted dark:text-night-muted">{{ $t('An included book brings its chapters; an included concept, person or topic brings the sources and chapters it cites, so that the text can cite them.') }}</p>
+    </div>
+  </div>
+</div>
+</script>
+
+<!-- ============================ SETTINGS: KINDS OF TEXT ============================ -->
+<script type="text/x-template" id="tpl-text-types">
+<div>
+  <section class="card mt-6 p-5">
+    <h2 class="font-serif text-xl font-semibold">{{ $t('Your own kinds of text') }}</h2>
+    <p class="mt-1 text-sm text-muted dark:text-night-muted">{{ $t('A kind of text tells {ai} what to write: its purpose, its sections and its style. Your kinds appear next to the built-in ones in “Write with the wiki”. Each one rests on a built-in kind, which decides the quick draft and whether the citations stay in the text.') }}</p>
+    <ul v-if="kinds.custom.length" class="mt-4 divide-y divide-line rounded-2xl border border-line dark:divide-night-line dark:border-night-line">
+      <li v-for="t in kinds.custom" :key="t.id" class="flex items-start gap-3 px-4 py-3">
+        <span class="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-sage-50 text-sage-600 dark:bg-sage-900/40 dark:text-sage-200"><ic name="sparkle" class="size-4"></ic></span>
+        <span class="min-w-0 flex-1">
+          <span class="block font-medium">{{ t.name }}</span>
+          <span class="block text-xs text-muted dark:text-night-muted">{{ $t('Rests on: {0}', [baseLabel(t.base)]) }}<template v-if="t.creativity"> · {{ $t('creativity {0} of 5', [t.creativity]) }}</template><template v-if="t.structure"> · {{ $t('{0} lines of structure', [t.structure.split('\n').length]) }}</template></span>
+          <span v-if="t.hint" class="mt-1 block text-sm text-muted dark:text-night-muted">{{ t.hint }}</span>
+        </span>
+        <button type="button" class="btn-ghost !p-2" :title="$t('Change')" :aria-label="$t('Change {0}', [t.name])" @click="edit(t)"><ic name="pen" class="size-4"></ic></button>
+        <button type="button" class="btn-ghost !p-2 text-muted hover:text-clay-500" :title="$t('Delete')" :aria-label="$t('Delete {0}', [t.name])" @click="remove(t)"><ic name="trash" class="size-4"></ic></button>
+      </li>
+    </ul>
+    <p v-else-if="kinds.loaded" class="mt-4 text-sm text-muted dark:text-night-muted">{{ $t('There are no own kinds yet. Start from one of the built-in kinds below.') }}</p>
+    <p v-if="note" class="mt-4 flex gap-2 rounded-2xl bg-sage-50 px-3 py-2 text-sm text-sage-700 dark:bg-sage-900/40 dark:text-sage-200"><ic name="check" class="mt-0.5 size-4 shrink-0"></ic>{{ note }}</p>
+    <div v-if="!form" class="mt-4">
+      <p class="text-xs font-medium text-muted dark:text-night-muted">{{ $t('New kind of text, based on:') }}</p>
+      <div class="mt-1.5 flex flex-wrap gap-1.5">
+        <button v-for="g in GENRE_LIST" :key="g.id" type="button" class="chip border border-line px-3 py-1 text-sm hover:border-sage-300 dark:border-night-line" :title="g.hint" @click="add(g.id)"><ic name="plus" class="size-3"></ic>{{ g.label }}</button>
+      </div>
+    </div>
+  </section>
+
+  <form v-if="form" class="card mt-6 space-y-4 p-5" @submit.prevent="save">
+    <h2 class="font-serif text-xl font-semibold">{{ form.id ? $t('Change “{0}”', [form.name]) : $t('New kind of text') }}</h2>
+    <div>
+      <label class="text-sm font-medium" for="tt-name">{{ $t('Name') }}</label>
+      <input id="tt-name" v-model="form.name" maxlength="60" required :placeholder="$t('E.g. Case study, Lecture notes, Opinion piece')" class="mt-1.5 w-full rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night">
+    </div>
+    <div>
+      <label class="text-sm font-medium" for="tt-base">{{ $t('Rests on') }}</label>
+      <select id="tt-base" v-model="form.base" class="mt-1.5 w-full rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none dark:border-night-line dark:bg-night">
+        <option v-for="g in GENRE_LIST" :key="g.id" :value="g.id">{{ g.label }}</option>
+      </select>
+      <p class="mt-1 text-xs text-muted dark:text-night-muted">{{ form.base==='story' ? $t('Like fiction: no citations in the text, the sources are listed at the end under “Based on”.') : $t('Citations in APA 7 in the text and a bibliography from the cited sources only.') }}</p>
+    </div>
+    <div>
+      <label class="text-sm font-medium" for="tt-hint">{{ $t('What it is') }} <span class="font-normal text-muted">{{ $t('(for you and for {ai})') }}</span></label>
+      <textarea id="tt-hint" v-model="form.hint" rows="2" maxlength="400" :placeholder="$t('E.g. A detailed analysis of one case: the situation, the theory that explains it, the intervention and what it teaches.')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+    </div>
+    <div>
+      <label class="text-sm font-medium" for="tt-structure">{{ $t('Structure') }} <span class="font-normal text-muted">{{ $t('(optional, one line per section or instruction)') }}</span></label>
+      <textarea id="tt-structure" v-model="form.structure" rows="6" maxlength="3000" :placeholder="'# ' + $t('A title') + '\n## ' + $t('Introduction') + '\n## ' + $t('The case') + '\n## ' + $t('Analysis') + '\n## ' + $t('Conclusion')" class="mt-1.5 w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 font-mono text-[13px] outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night"></textarea>
+      <label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" v-model="form.strict" class="size-4 accent-sage-600">{{ $t('Exactly these sections (otherwise they are a guide)') }}</label>
+      <p class="mt-1 text-xs text-muted dark:text-night-muted">{{ $t('Without a structure the one of the base kind is used.') }}</p>
+    </div>
+    <div>
+      <label class="text-sm font-medium" for="tt-style">{{ $t('Language and style') }} <span class="font-normal text-muted">{{ $t('(optional)') }}</span></label>
+      <input id="tt-style" v-model="form.style" maxlength="800" :placeholder="$t('E.g. clear, practical language; short paragraphs; examples from practice')" class="mt-1.5 w-full rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night">
+    </div>
+    <div>
+      <label class="text-sm font-medium" for="tt-ph">{{ $t('Example of a topic') }} <span class="font-normal text-muted">{{ $t('(optional, shown in the empty field)') }}</span></label>
+      <input id="tt-ph" v-model="form.placeholder" maxlength="200" :placeholder="$t('E.g. A family with a teenager who refuses to go to school')" class="mt-1.5 w-full rounded-2xl border border-line bg-paper px-3 py-2 text-sm outline-none transition focus:border-sage-400 dark:border-night-line dark:bg-night">
+    </div>
+    <div>
+      <p class="text-sm font-medium">{{ $t('Creativity by default') }}</p>
+      <div class="mt-1.5 flex flex-wrap rounded-3xl border border-line p-0.5 dark:border-night-line" role="radiogroup" :aria-label="$t('Creativity by default')">
+        <button type="button" role="radio" :aria-checked="!form.creativity" @click="form.creativity=null" :class="['rounded-full px-3 py-1 text-xs transition', !form.creativity ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ $t('As the base') }}</button>
+        <button v-for="c in CREATIVITY" :key="c.n" type="button" role="radio" :aria-checked="form.creativity===c.n" :title="c.hint" @click="form.creativity=c.n"
+                :class="['rounded-full px-3 py-1 text-xs transition', form.creativity===c.n ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ c.n }} · {{ c.label }}</button>
+      </div>
+    </div>
+    <p v-if="error" class="flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ error }}</p>
+    <div class="flex flex-wrap gap-2">
+      <button class="btn-primary" :disabled="busy || !form.name.trim()"><ic name="check" class="size-4"></ic>{{ $t('Save') }}</button>
+      <button type="button" class="btn-ghost" @click="form=null; error=''">{{ $t('Cancel') }}</button>
+    </div>
+  </form>
 </div>
 </script>
 

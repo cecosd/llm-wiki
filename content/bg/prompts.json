@@ -499,6 +499,12 @@
     "Keep the paragraphs and the order of reading; mark headings with #. Do not translate, do not summarize, do not correct and do not add anything.": "Запази абзаците и реда на четене; отбелязвай заглавията с #. Не превеждай, не обобщавай, не поправяй и не добавяй нищо.",
     "If a word cannot be read, write [unreadable]. If there is no text on the page, write only [no text].": "Ако дума не може да се прочете, пиши [неразборливо]. Ако на страницата няма текст, пиши само [няма текст].",
     "Answer only with the text of the page, without comments.": "Отговори само с текста на страницата, без коментари.",
-    "Open the image file {0} with the Read tool. It is a photo of page {1} of “{2}”.": "Отвори файла с изображението {0} с инструмента Read. Това е снимка на страница {1} от „{2}“."
+    "Open the image file {0} with the Read tool. It is a photo of page {1} of “{2}”.": "Отвори файла с изображението {0} с инструмента Read. Това е снимка на страница {1} от „{2}“.",
+    "a text of the kind “{0}”": "текст от вида „{0}“",
+    "You are writing a text of the kind “{0}” in English based on the author's materials (the wiki/ folder in the current directory). This is your working environment, not the topic of the text.": "Ти пишеш текст от вида „{0}“ на български въз основа на материалите на автора (папката wiki/ в текущата директория). Това е работната ти среда, не тема на текста.",
+    "ABOUT THIS KIND OF TEXT: {0}": "ЗА ТОЗИ ВИД ТЕКСТ: {0}",
+    "LANGUAGE: {0}; no em dash (—).": "ЕЗИК: {0}; без дълго тире (—).",
+    "only these pages and the sources and chapters they cite: {0}": "само тези страници и източниците и главите, които цитират: {0}",
+    "and the topics: {0} with the pages related to them": "и темите: {0} със свързаните с тях страници"
   }
 }

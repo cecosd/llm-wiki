@@ -10,7 +10,8 @@ import { createAgent, legacySources, PATH_LEVELS } from './agent.js';
 import { askAI } from './ai.js';
 import { aiConfig, aiPublic, aiSettings, saveAiConfig, setKey, PRESETS } from './providers.js';
 import { listModels, modelHealth, manualList, manualAnswer, manualCancel, onManual, clipTokens, errorText } from './llm.js';
-import { buildLocal, writeWithClaude, continueWithClaude, blockWithClaude, saveDraft, createBlank, listDrafts, readDraft, updateDraft, trashDraft, LENGTHS, GENRES, creativityOf, bibHeads } from './write.js';
+import { buildLocal, writeWithClaude, continueWithClaude, blockWithClaude, saveDraft, createBlank, listDrafts, readDraft, updateDraft, renameDraft, trashDraft, LENGTHS, isGenre, creativityOf, bibHeads } from './write.js';
+import { listTextTypes, saveTextType, deleteTextType } from './text-types.js';
 import { askAboutPage, planConspect, proposeChange, applyProposal, saveAnswer, proposeReplace, locateForEdit, applyManualEdit, applyParagraphDelete, applyLink, renamePage } from './improve.js';
 import { fold, findDupesAsync, planMerge, applyMerge, ignorePair, normalizeAuthors } from './merge.js';
 import { planMergeBook, applyMergeBook } from './merge-sources.js';
@@ -171,12 +172,17 @@ const CITE_RE = new RegExp(String.raw`\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]
 
 // Orders the pages by closeness to the question (by words; titles and aliases are compared by sound too)
 // The scope of a path or article: chosen areas and/or topics (focus); without a choice all pages are included
-const listParam = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter(Boolean).slice(0, 40);
-const scopeOf = (src) => ({ areas: listParam(src?.areas ?? src?.a), focus: listParam(src?.focus ?? src?.f) });
+const listParam = (v, max = 40) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter(Boolean).slice(0, max);
+// pages: chosen one by one in the graph of "Write with the wiki" (scopeFilter in areas.js takes them exactly)
+const scopeOf = (src) => ({ areas: listParam(src?.areas ?? src?.a), focus: listParam(src?.focus ?? src?.f), pages: listParam(src?.pages, 200) });
 const scopeKey = (sc) => (sc.areas.length || sc.focus.length ? `${sc.areas.map(areaKey).sort().join(',')}~${sc.focus.slice().sort().join(',')}` : '');
 function scopeNote(sc, pages) {
-  if (!sc.areas.length && !sc.focus.length) return '';
+  const picked = sc.pages || [];
+  if (!sc.areas.length && !sc.focus.length && !picked.length) return '';
   const t = new Map(pages.map((p) => [p.slug, String(p.data.title || p.slug)]));
+  if (picked.length) { // chosen one by one: exactly these pages (and their chapters and sources), the areas do not widen it
+    return P('SCOPE (mandatory): ') + [P('only these pages and the sources and chapters they cite: {0}', [picked.map((s) => `[[${s}]] ${t.get(s) || ''}`.trim()).join('; ')]), sc.focus.length ? P('and the topics: {0} with the pages related to them', [sc.focus.map((s) => t.get(s) || s).join(', ')]) : ''].filter(Boolean).join(' ') + P('. Do not include or cite pages outside this scope, even if they sound close.');
+  }
   return P('SCOPE (mandatory): ') + [sc.areas.length ? P('only pages from the areas: {0}', [sc.areas.join(', ')]) : '', sc.focus.length ? P('only the topics: {0} and the pages related to them', [sc.focus.map((s) => t.get(s) || s).join(', ')]) : ''].filter(Boolean).join('; ') + P('. Do not include or cite pages outside this scope, even if they sound close.');
 }
 function rank(q, sc = { areas: [], focus: [] }) {
@@ -550,14 +556,24 @@ app.get('/api/topics', (req, res) => {
 // The finished text is saved in drafts/<id>.md.
 app.use(['/api/write', '/api/drafts'], express.json({ limit: '4mb' }));
 const writeHints = (sc, scored, ctx) => [scopeNote(sc, ctx.pages), scored.slice(0, 30).map((s) => `${s.p.slug} | ${s.p.data.type} | ${String(s.p.data.title || s.p.slug)}`).join('\n')].filter(Boolean).join('\n\n');
-const genreParam = (v, fallback = 'article') => (GENRES.includes(v) ? v : fallback);
+const genreParam = (v, fallback = 'article') => (isGenre(v) ? v : fallback);
+// Like rank, but pages chosen one by one come in even when no word of the topic is in them: first the chosen ones,
+// then their chapters and sources, then the hits of the search (which already fall into the scope)
+function writeRank(q, sc) {
+  const r = rank(q, sc);
+  if (!sc.pages?.length) return r;
+  const inScope = scopeFilter(r.ctx.pages, sc), pick = new Set(sc.pages);
+  const extra = r.ctx.pages.filter((p) => !SPECIAL.has(p.slug) && inScope(p)).sort((a, b) => pick.has(b.slug) - pick.has(a.slug));
+  const seen = new Set(extra.map((p) => p.slug));
+  return { ...r, scored: [...extra.map((p) => ({ p, score: 0, hit: 0, snippet: '' })), ...r.scored.filter((s) => !seen.has(s.p.slug))] };
+}
 app.post('/api/write', async (req, res) => {
   const b = req.body || {}, topic = clipText(b.topic, 400).trim().replace(/\s+/g, ' ');
   const level = b.level === 'local' || PATH_LEVELS[b.level] ? b.level : 'local';
   const length = LENGTHS[b.length] ? b.length : 'medium';
   const genre = genreParam(b.genre), creativity = creativityOf(b.creativity, genre), voice = clipText(b.voice, 1500).trim();
   if (topic.length < 4) return res.status(400).json({ error: $t('Write the topic.') });
-  const sc = scopeOf(b), { scored, ctx } = rank(topic, sc);
+  const sc = scopeOf(b), { scored, ctx } = writeRank(topic, sc);
   let r;
   if (level === 'local') {
     r = buildLocal(topic, { pages: ctx.pages, scored }, genre);
@@ -574,7 +590,7 @@ app.post('/api/write', async (req, res) => {
 // A blank document: only a title; the person writes alone and asks for help with paragraphs
 app.post('/api/drafts', (req, res) => {
   const b = req.body || {};
-  res.json({ ok: true, ...createBlank({ title: clipText(b.title, 200), genre: genreParam(b.genre), scope: scopeOf(b) }) });
+  res.json({ ok: true, ...createBlank({ title: clipText(b.title, 200), name: clipText(b.name, 120), genre: genreParam(b.genre), scope: scopeOf(b) }) });
 });
 // Continuing a saved text with Claude: returns the new text for review, the saving is separate (PUT)
 app.post('/api/drafts/:id/continue', async (req, res) => {
@@ -584,7 +600,7 @@ app.post('/api/drafts/:id/continue', async (req, res) => {
   const body = clipText(b.body, 200000) || d.body, instruction = clipText(b.instruction, 1000).trim();
   const n = Math.min(1500, Math.max(200, Number(b.words) || 600));
   const genre = genreParam(b.genre, d.genre), creativity = creativityOf(b.creativity ?? d.creativity, genre);
-  const sc = scopeOf(b), { scored, ctx } = rank(instruction || d.topic || d.title, sc);
+  const sc = scopeOf(b), { scored, ctx } = writeRank(instruction || d.topic || d.title, sc);
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
   const r = await continueWithClaude({ body, title: d.title, instruction, genre, creativity, level: b.level, voice: d.voice, words: n, hints: writeHints(sc, scored, ctx), ranked: scored.slice(0, 30).map((s) => s.p), pages: ctx.pages, signal: ac.signal });
@@ -604,7 +620,7 @@ app.post('/api/drafts/:id/block', async (req, res) => {
   const genre = genreParam(b.genre, d.genre), creativity = creativityOf(b.creativity ?? d.creativity, genre);
   const near = action === 'rewrite' ? body.slice(start, end) : body.slice(Math.max(0, start), end);
   const title = body.match(/^#\s+(.+)$/m)?.[1]?.trim() || d.title;
-  const sc = scopeOf(b), { scored, ctx } = rank(`${instruction} ${near.slice(0, 600)} ${title}`.trim(), sc);
+  const sc = scopeOf(b), { scored, ctx } = writeRank(`${instruction} ${near.slice(0, 600)} ${title}`.trim(), sc);
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
   const r = await blockWithClaude({ body, start, end, action, title, instruction, genre, creativity, level: b.level, voice: d.voice, words: n, hints: writeHints(sc, scored, ctx), ranked: scored.slice(0, 30).map((s) => s.p), pages: ctx.pages, signal: ac.signal });
@@ -620,7 +636,7 @@ app.post('/api/drafts/:id/review', async (req, res) => {
   const body = clipText(b.body, 200000) || d.body, instruction = clipText(b.instruction, 1000).trim();
   const mode = b.mode === 'report' ? 'report' : 'fix', genre = genreParam(b.genre, d.genre);
   const title = body.match(/^#\s+(.+)$/m)?.[1]?.trim() || d.title;
-  const sc = scopeOf(b), { scored, ctx } = rank(`${instruction} ${title} ${body.replace(/^#.*$/gm, '').slice(0, 800)}`.trim(), sc);
+  const sc = scopeOf(b), { scored, ctx } = writeRank(`${instruction} ${title} ${body.replace(/^#.*$/gm, '').slice(0, 800)}`.trim(), sc);
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableEnded) ac.abort(); });
   const r = await reviewWithAI({ body, title, instruction, genre, mode, level: b.level, ranked: scored.slice(0, 30).map((s) => s.p), pages: ctx.pages, signal: ac.signal });
@@ -631,7 +647,15 @@ app.post('/api/drafts/:id/review', async (req, res) => {
 });
 app.get('/api/drafts', (req, res) => res.json(listDrafts(String(req.query.q || ''))));
 app.get('/api/drafts/:id', (req, res) => { const d = readDraft(req.params.id); d ? res.json({ ...d, bibHeads: bibHeads() }) : res.status(404).json({ error: $t('There is no such text') }); });
-app.put('/api/drafts/:id', (req, res) => res.json(updateDraft(req.params.id, req.body?.body, req.body?.meta)));
+app.put('/api/drafts/:id', (req, res) => res.json(updateDraft(req.params.id, req.body?.body, req.body?.meta, { auto: req.body?.auto === true })));
+// A new file name for a text (the title does not change)
+app.post('/api/drafts/:id/rename', (req, res) => { const r = renameDraft(req.params.id, clipText(req.body?.name, 120)); res.status(r.ok ? 200 : 400).json(r); });
+
+// ---------- Kinds of text made by the person (Settings → Kinds of text) ----------
+app.use('/api/text-types', express.json({ limit: '64kb' }));
+app.get('/api/text-types', (_req, res) => res.json(listTextTypes()));
+app.post('/api/text-types', (req, res) => { const r = saveTextType(req.body || {}); res.status(r.ok ? 200 : 400).json(r); });
+app.delete('/api/text-types/:id', (req, res) => { const r = deleteTextType(req.params.id); res.status(r.ok ? 200 : 404).json(r); });
 app.delete('/api/drafts/:id', (req, res) => res.json(trashDraft(req.params.id)));
 
 // ---------- Duplicates by spelling and merging ----------

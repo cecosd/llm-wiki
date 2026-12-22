@@ -23,6 +23,7 @@ import { clipTokens, approxTokens } from './llm.js';
 import { CYR } from './merge.js';
 import { $t, contentLang } from './i18n.js';
 import { any, anyP, Pall, P, pageUnits, lazy } from './vocab.js';
+import { customType } from './text-types.js';
 
 export const DRAFTS = path.join(ROOT, 'drafts');
 const HISTORY = path.join(DRAFTS, '.history');
@@ -38,19 +39,24 @@ export const LENGTHS = {
 };
 
 // ---------- Kinds of text and creativity ----------
+// The built-in kinds; the person's own kinds (text-types.js, ids "u-...") rest on one of them (base)
 export const GENRES = ['article', 'essay', 'popular', 'review', 'story'];
-export const genreOf = (g) => (GENRES.includes(g) ? g : 'article');
+export const isGenre = (g) => GENRES.includes(g) || !!customType(g);
+export const genreOf = (g) => (isGenre(g) ? g : 'article');
+/** The built-in kind a kind rests on: itself, or the base of an own kind */
+export const baseOf = (g) => (GENRES.includes(g) ? g : customType(g)?.base || 'article');
 /** Default creativity for each kind: the review is the strictest, the story the freest */
 export const CREATIVITY_DEFAULT = { article: 2, essay: 3, popular: 3, review: 1, story: 4 };
+const defaultCreativity = (g) => customType(g)?.creativity || CREATIVITY_DEFAULT[baseOf(g)];
 export function creativityOf(c, genre) {
   const n = Math.round(Number(c));
-  return n >= 1 && n <= 5 ? n : CREATIVITY_DEFAULT[genreOf(genre)];
+  return n >= 1 && n <= 5 ? n : defaultCreativity(genreOf(genre));
 }
 const TEMPERATURE = [0.2, 0.4, 0.7, 0.9, 1];
 export const temperatureOf = (c) => TEMPERATURE[c - 1] ?? 0.4;
-const citesInText = (genre) => genre !== 'story';
+const citesInText = (genre) => baseOf(genre) !== 'story';
 /** The name of the kind of text in the content language ("a scientific article" and so on), for the requests in review.js */
-export const genreName = (g) => GENRE[genreOf(g)].name;
+export const genreName = (g) => spec(genreOf(g)).name;
 const bibTitle = (genre) => (citesInText(genre) ? P('Bibliography') : P('Based on'));
 // The title of the bibliography in every language and for every kind; models sometimes write "References" too
 const BIB_HEADS = () => `(?:${anyP('Bibliography')}|${anyP('Based on')}|${anyP('References')})`;
@@ -125,6 +131,29 @@ const GENRE = lazy(() => ({
   },
 }));
 
+/**
+ * What the prompts need for a kind: a built-in one as it is; an own kind takes its name, description, structure and style,
+ * and from its base whatever it does not give (the structure, the style, the extra rules for citing).
+ */
+function spec(g) {
+  if (GENRES.includes(g)) return GENRE[g];
+  const c = customType(g);
+  if (!c) return GENRE.article;
+  const base = GENRE[c.base] || GENRE.article;
+  const lines = String(c.structure || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  return {
+    name: P('a text of the kind “{0}”', [c.name]),
+    role: [
+      P('You are writing a text of the kind “{0}” in English based on the author\'s materials (the wiki/ folder in the current directory). This is your working environment, not the topic of the text.', [c.name]),
+      c.hint ? P('ABOUT THIS KIND OF TEXT: {0}', [c.hint]) : null,
+    ].filter(Boolean).join('\n'),
+    strict: lines.length ? c.strict : base.strict,
+    structure: lines.length ? lines : base.structure,
+    extra: base.extra,
+    style: c.style ? P('LANGUAGE: {0}; no em dash (—).', [c.style.replace(/[.;\s]+$/, '')]) : base.style,
+  };
+}
+
 /** The rules for relying on the library and for citing, by the kind of text (part: continuing or a paragraph, without a "conclusion") */
 function groundRules(genre, part = false) {
   if (!citesInText(genre)) return [
@@ -140,7 +169,7 @@ function groundRules(genre, part = false) {
       : P('- Write ONLY what is based on the library. Do not invent claims, authors, years or pages. If something is missing, say so as a limitation in the conclusion.'),
     P('- After every substantial claim put a citation in the wiki format: ([[slug-of-chapter-or-source]], p. N), where N is the PDF page recorded in the pages of the library. If you do not know it, write only ([[slug]]), without a page. Do NOT write author names and years in parentheses: citations are converted automatically to APA 7.'),
     P('- Cite only pages from wiki/sources/ and wiki/sources/chapters/ (sources and chapters). The concept and person pages are for orientation, not for citing.'),
-    ...(GENRE[genre].extra || []),
+    ...(spec(genre).extra || []),
     P('- Paraphrase; a direct quote of at most 1 to 2 sentences, in quotation marks, with a page.'),
     P('- NEVER mention in the text of the article a “library”, a “wiki”, a “knowledge base”, a “personal collection” or folders and files. When you need to say where the claims come from, write that a survey of the available texts on the topic was made (e.g. “The survey of the available texts on the topic shows…”). Phrase the limitations as limitations of the texts reviewed.'),
   ];
@@ -287,6 +316,7 @@ export function buildLocal(topic, { pages, scored }, genre = 'article') {
   const topics = pick(['topic'], 2), concepts = pick(['concept'], 6), people = pick(['entity'], 3), comps = pick(['comparison'], 3);
   const asked = pick(['question'], 2), texts = pick(['chapter', 'source'], 6);
   if (!topics.length && !concepts.length && !people.length && !comps.length && !texts.length) return null;
+  genre = baseOf(genre); // an own kind is drafted like the built-in kind it rests on
   if (genre !== 'article') return buildOther(genre, topic, { pages, scored, topics, concepts, people, comps, asked, texts });
   const citer = makeCiter(pages), warnings = [];
   const sec = [];
@@ -468,7 +498,7 @@ const materialLines = (material, hints) => (material != null
   : [P('HINTS from a rough word-based searcher (they may be incomplete, check them):'), hints || P('(none)')]);
 
 function claudePrompt({ topic, genre, creativity, level, length, voice, hints, material }) {
-  const G = GENRE[genre], L = LENGTHS[length] || LENGTHS.medium, text = material != null;
+  const G = spec(genre), L = LENGTHS[length] || LENGTHS.medium, text = material != null;
   return [
     G.role,
     '',
@@ -522,7 +552,7 @@ export async function writeWithClaude({ topic, genre, creativity, level, length,
 // ---------- Continuing and paragraph work in a saved text ----------
 const workRole = (genre) => [
   P('You are working on a text in English based on the author\'s materials (the wiki/ folder in the current directory). This is your working environment, not the topic of the text.'),
-  P('KIND OF TEXT: {0}.', [GENRE[genre].name]),
+  P('KIND OF TEXT: {0}.', [spec(genre).name]),
 ];
 /** The common part of the instructions for continuing and for a paragraph: grounding, citations, creativity, style */
 const workRules = ({ genre, creativity, level, text }) => [
@@ -534,7 +564,7 @@ const workRules = ({ genre, creativity, level, text }) => [
   '',
   creativeNote(creativity, genre),
   '',
-  GENRE[genre].style,
+  spec(genre).style,
 ];
 
 function continuePrompt({ title, body, instruction, words: n, genre, creativity, level, voice, hints, material }) {
@@ -666,25 +696,36 @@ export async function blockWithClaude({ body, start, end, action, title, instruc
 
 // ---------- Files in drafts/ ----------
 const latin = (s) => [...String(s).toLowerCase()].map((c) => (c in CYR ? CYR[c] : c)).join('').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'tekst';
-const okId = (id) => /^[a-z0-9][a-z0-9-]{0,80}$/.test(String(id));
+// "new" is the address of the page for a new text (#/write/new), so a file may not be called that
+const okId = (id) => /^[a-z0-9][a-z0-9-]{0,80}$/.test(String(id)) && id !== 'new';
 const fileOf = (id) => path.join(DRAFTS, id + '.md');
+const REVIEWS = path.join(DRAFTS, '.reviews');
 
-// The scope (areas and topics) with which the text was written: kept in the text, so that it can be seen and changed at the next help
+// The scope with which the text was written: areas, topics (with the pages around them) and exactly chosen pages.
+// It is kept in the text, so that it can be seen and changed at the next help.
 const strList = (v, max, len) => [...new Set([].concat(v || []).map((x) => String(x).trim().slice(0, len)).filter(Boolean))].slice(0, max);
-const cleanScope = (sc) => ({ areas: strList(sc?.areas, 30, 80), focus: strList(sc?.focus, 60, 120).filter((s) => /^[\p{L}\p{N}._/-]+$/u.test(s)) });
+const slugList = (v, max) => strList(v, max, 160).filter((s) => /^[\p{L}\p{N}._/-]+$/u.test(s));
+const cleanScope = (sc) => ({ areas: strList(sc?.areas, 30, 80), focus: slugList(sc?.focus, 60), pages: slugList(sc?.pages, 200) });
+const hasScope = (sc) => sc.areas.length || sc.focus.length || sc.pages.length;
 const okSlug = (s) => /^[\p{L}\p{N}._-]{1,160}$/u.test(s);
+/** A free file name from a title or a name the person gave: latin letters, the date in front only when it is made from a title */
+function freeId(base, except = null) {
+  let id = base; for (let i = 2; (fs.existsSync(fileOf(id)) && id !== except) || id === 'new'; i++) id = `${base}-${i}`;
+  return id;
+}
 
-export function saveDraft({ markdown, topic, level, length, genre, creativity, scope, voice, cited = [], warnings = [] }) {
+export function saveDraft({ markdown, topic, level, length, genre, creativity, scope, voice, name, cited = [], warnings = [] }) {
   fs.mkdirSync(DRAFTS, { recursive: true });
   const title = (markdown.match(/^#\s+(.+)$/m)?.[1] || titleOf(topic)).trim();
-  const base = `${today()}-${latin(title)}`;
-  let id = base; for (let i = 2; fs.existsSync(fileOf(id)); i++) id = `${base}-${i}`;
+  // the file name: the one the person gave, otherwise the date and the title
+  const own = String(name || '').replace(/\.md$/i, '').trim();
+  const id = freeId(own ? latin(own) : `${today()}-${latin(title)}`);
   const sc = cleanScope(scope), g = genreOf(genre);
   const data = {
     title, topic: String(topic || '').trim(), type: 'draft', mode: level, genre: g,
     ...(level !== 'local' ? { creativity: creativityOf(creativity, g) } : {}),
     ...(level !== 'local' && level !== 'blank' && length ? { length } : {}),
-    ...(sc.areas.length || sc.focus.length ? { scope: sc } : {}),
+    ...(hasScope(sc) ? { scope: sc } : {}),
     ...(voice ? { voice: String(voice).slice(0, 1500) } : {}),
     created: today(), updated: today(), words: words(markdown), cites: cited.map((c) => c.slug),
   };
@@ -693,9 +734,9 @@ export function saveDraft({ markdown, topic, level, length, genre, creativity, s
 }
 
 /** A blank document: only a title. The person writes alone and asks for help with paragraphs. */
-export function createBlank({ title, genre, scope }) {
+export function createBlank({ title, genre, scope, name }) {
   const t = titleOf(String(title || '').replace(/\s+/g, ' ').slice(0, 200)) || P('Untitled text');
-  return saveDraft({ markdown: `# ${t}\n`, topic: '', level: 'blank', genre, scope });
+  return saveDraft({ markdown: `# ${t}\n`, topic: '', level: 'blank', genre, scope, name });
 }
 
 const dateStr = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || ''));
@@ -706,7 +747,7 @@ function readFile(id) {
   const d = m.data, genre = genreOf(d.genre);
   return {
     id, path: `drafts/${id}.md`, title: String(d.title || id), topic: String(d.topic || ''), mode: String(d.mode || ''), length: d.length || null,
-    genre, creativity: creativityOf(d.creativity, genre), scope: cleanScope(d.scope), voice: typeof d.voice === 'string' ? d.voice : '',
+    genre, base: baseOf(genre), creativity: creativityOf(d.creativity, genre), scope: cleanScope(d.scope), voice: typeof d.voice === 'string' ? d.voice : '',
     created: dateStr(d.created), updated: dateStr(d.updated), words: Number(d.words) || words(m.content), cites: [].concat(d.cites || []).map(String), body: m.content,
   };
 }
@@ -724,16 +765,23 @@ export function listDrafts(q = '') {
 /**
  * Saving an edited text. The previous version goes to drafts/.history/<id>/.
  * meta (optional): kind, creativity, scope and cited sources, changed in the editor.
+ * auto: the editor saves by itself after every change; then a version is kept at most every AUTO_HISTORY_MS,
+ * otherwise a few minutes of typing would push all the older versions out of the history.
  */
-export function updateDraft(id, body, meta = null) {
+const AUTO_HISTORY_MS = 10 * 60 * 1000;
+export function updateDraft(id, body, meta = null, { auto = false } = {}) {
   const cur = readFile(id);
   if (!cur) return { ok: false, error: $t('There is no such text.') };
   const text = String(body ?? '');
   if (!text.trim()) return { ok: false, error: $t('The text is empty.') };
   const dir = path.join(HISTORY, id);
   fs.mkdirSync(dir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  fs.copyFileSync(fileOf(id), path.join(dir, stamp + '.md'));
+  const kept = fs.readdirSync(dir).sort();
+  const last = kept.length ? fs.statSync(path.join(dir, kept[kept.length - 1])).mtimeMs : 0;
+  if (!auto || Date.now() - last >= AUTO_HISTORY_MS) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.copyFileSync(fileOf(id), path.join(dir, stamp + '.md'));
+  }
   const old = fs.readdirSync(dir).sort();
   for (const f of old.slice(0, Math.max(0, old.length - 15))) fs.rmSync(path.join(dir, f), { force: true });
   // A copy: gray-matter keeps the parse in a cache by the text of the file and returns the same object. A change in place would reach
@@ -742,14 +790,32 @@ export function updateDraft(id, body, meta = null) {
   data.title = (text.match(/^#\s+(.+)$/m)?.[1] || data.title || id).trim();
   data.updated = today(); data.words = words(text);
   if (meta && typeof meta === 'object') {
-    if (GENRES.includes(meta.genre)) data.genre = meta.genre;
+    if (isGenre(meta.genre)) data.genre = meta.genre;
     if (meta.creativity != null) data.creativity = creativityOf(meta.creativity, data.genre);
-    if (meta.scope) { const sc = cleanScope(meta.scope); if (sc.areas.length || sc.focus.length) data.scope = sc; else delete data.scope; }
+    if (meta.scope) { const sc = cleanScope(meta.scope); if (hasScope(sc)) data.scope = sc; else delete data.scope; }
     if (Array.isArray(meta.cites)) data.cites = strList(meta.cites, 300, 160).filter(okSlug);
   }
   for (const [k, v] of Object.entries(data)) if (v instanceof Date) data[k] = v.toISOString().slice(0, 10);
   fs.writeFileSync(fileOf(id), matter.stringify(text.replace(/\s+$/, '') + '\n', data));
   return { ok: true, title: data.title, words: data.words, updated: data.updated };
+}
+
+/**
+ * A new file name for a text (the title stays as it is). The history and the review reports move with it.
+ * name: what the person typed; it becomes latin letters, digits and hyphens. Returns the new id.
+ */
+export function renameDraft(id, name) {
+  if (!readFile(id)) return { ok: false, error: $t('There is no such text.') };
+  const want = String(name || '').replace(/\.md$/i, '').trim();
+  if (!want) return { ok: false, error: $t('Write the new name of the file.') };
+  const next = freeId(latin(want), id);
+  if (next === id) return { ok: true, id, path: `drafts/${id}.md` };
+  fs.renameSync(fileOf(id), fileOf(next));
+  for (const dir of [HISTORY, REVIEWS]) {
+    const from = path.join(dir, id), to = path.join(dir, next);
+    if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+  }
+  return { ok: true, id: next, path: `drafts/${next}.md` };
 }
 
 /** "Delete" = a move to drafts/.trash/, so that nothing is lost for good. */
