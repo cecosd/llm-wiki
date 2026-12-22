@@ -3185,7 +3185,7 @@ npm run restore -- /path/to/copy --apply</pre>
 
 <!-- ============================ WRITE WITH THE WIKI ============================ -->
 <script type="text/x-template" id="tpl-write">
-<div :class="id ? ['min-h-dvh transition-[padding] duration-300', ed.open && doc && 'xl:pr-[460px]'] : 'mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10'">
+<div :class="id ? ['min-h-dvh transition-[padding] duration-300', doc && (ed.open || (lk.open && !lk.wide)) && 'xl:pr-[460px]', doc && lk.open && lk.wide && '2xl:pr-[740px] xl:pr-[460px]'] : 'mx-auto max-w-5xl px-5 py-8 sm:px-8 lg:py-10'">
 
   <!-- The texts written so far -->
   <template v-if="!id">
@@ -3236,6 +3236,7 @@ npm run restore -- /path/to/copy --apply</pre>
           <button v-for="m in [{id:'preview',l:$t('Preview')},{id:'edit',l:$t('Editing')}]" :key="m.id" @click="mode=m.id" :aria-pressed="mode===m.id"
                   :class="['rounded-full px-3 py-1 text-sm transition', mode===m.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']">{{ m.l }}</button>
         </div>
+        <button type="button" :class="['!py-1.5 text-sm', lk.open ? 'btn-soft' : 'btn-ghost']" :aria-pressed="lk.open" aria-controls="write-links" :title="$t('The links of the text with the library: the cited sources and chapters, the concepts and people named, as a list and as a graph')" @click="setLinks(!lk.open)"><ic name="graph" class="size-4"></ic><span class="hidden sm:inline">{{ $t('Links') }}</span><span v-if="lkStats" class="tabular-nums text-xs opacity-70">{{ lkStats.sources + lkStats.mentions }}</span></button>
         <button class="btn-ghost !py-1.5 text-sm" :disabled="!undoStack.length || busyAny" :title="$t('Undo the last change made here')" @click="undo"><ic name="undo" class="size-4"></ic><span class="hidden sm:inline">{{ $t('Undo') }}</span></button>
         <button class="btn-ghost !p-2" :title="$t('Copy')" :aria-label="$t('Copy')" @click="$root.copy(body)"><ic name="copy" class="size-4"></ic></button>
         <button class="btn-ghost !p-2" :title="$t('Download .md')" :aria-label="$t('Download .md')" @click="download"><ic name="upload" class="size-4 rotate-180"></ic></button>
@@ -3367,7 +3368,7 @@ npm run restore -- /path/to/copy --apply</pre>
     </div>
 
     <!-- Help from the model: a floating button at the bottom right opens the panel on the right -->
-    <button v-if="doc && !ed.open" type="button" class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 rounded-full bg-sage-600 px-5 py-3 text-sm font-medium text-white shadow-lift transition hover:-translate-y-0.5 hover:bg-sage-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-300" aria-controls="write-help" :aria-expanded="ed.open" @click="toggleHelp">
+    <button v-if="doc && !ed.open && !lk.open" type="button" class="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 rounded-full bg-sage-600 px-5 py-3 text-sm font-medium text-white shadow-lift transition hover:-translate-y-0.5 hover:bg-sage-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sage-300" aria-controls="write-help" :aria-expanded="ed.open" @click="toggleHelp">
       <ic :name="busyAny ? 'spinner' : 'sparkle'" :class="['size-4', busyAny && 'animate-spin']"></ic>{{ $t('Help from {ai}') }}
     </button>
     <transition enter-from-class="translate-x-full" leave-to-class="translate-x-full" enter-active-class="transition duration-200" leave-active-class="transition duration-150">
@@ -3460,6 +3461,134 @@ npm run restore -- /path/to/copy --apply</pre>
           <div v-if="rev.open" class="reading mt-3 text-[15px]" v-html="reviewHtml"></div>
         </div>
         <p class="text-xs text-muted dark:text-night-muted">{{ $t('In “Preview”, point at a paragraph (or tap it) to change it by hand, rewrite it with {ai}, add a paragraph after it or remove it.') }}</p>
+      </div>
+    </aside>
+    </transition>
+
+    <!-- The links of the text with the library at this moment: a list and a graph (without a model, nothing is saved) -->
+    <transition enter-from-class="translate-x-full" leave-to-class="translate-x-full" enter-active-class="transition duration-200" leave-active-class="transition duration-150">
+    <aside v-if="doc && lk.open" id="write-links" :class="['fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-line bg-paper shadow-lift dark:border-night-line dark:bg-night sm:w-[440px]', lk.wide && '2xl:w-[720px]']" :aria-label="$t('Links to the library')">
+      <div class="flex items-center gap-2 border-b border-line px-4 py-3 dark:border-night-line">
+        <ic :name="lk.busy ? 'spinner' : 'graph'" :class="['size-4 text-sage-600', lk.busy && 'animate-spin']"></ic>
+        <span class="text-sm font-semibold">{{ $t('Links to the library') }}</span>
+        <span class="min-w-0 flex-1 truncate text-xs text-muted dark:text-night-muted" role="status">{{ lk.at ? '· ' + $t('as of {0}', [lk.at]) : '' }}</span>
+        <button type="button" class="btn-ghost !p-1.5 text-muted" :title="$t('Refresh')" :aria-label="$t('Refresh')" :disabled="lk.busy" @click="loadLinks"><ic name="refresh" class="size-4"></ic></button>
+        <button type="button" class="btn-ghost hidden !p-1.5 text-muted 2xl:inline-flex" :aria-pressed="lk.wide" :title="lk.wide ? $t('Narrower') : $t('Wider')" :aria-label="lk.wide ? $t('Narrower') : $t('Wider')" @click="setLinksWide(!lk.wide)"><ic :name="lk.wide ? 'arrowRight' : 'arrowLeft'" class="size-4"></ic></button>
+        <button type="button" class="btn-ghost !p-1.5 text-muted" :title="$t('Close')" :aria-label="$t('Close')" @click="setLinks(false)"><ic name="x" class="size-4"></ic></button>
+      </div>
+      <div class="flex items-center gap-2 border-b border-line px-4 py-2 dark:border-night-line">
+        <div class="flex rounded-full border border-line p-0.5 dark:border-night-line" role="tablist" :aria-label="$t('View')">
+          <button v-for="t in [{id:'list',l:$t('List'),i:'list'},{id:'graph',l:$t('Graph'),i:'graph'}]" :key="t.id" type="button" role="tab" :aria-selected="lk.tab===t.id" @click="setLinksTab(t.id)"
+                  :class="['inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm transition', lk.tab===t.id ? 'bg-sage-600 text-white shadow-soft' : 'text-muted hover:text-ink dark:hover:text-night-ink']"><ic :name="t.i" class="size-3.5"></ic>{{ t.l }}</button>
+        </div>
+        <p v-if="lkStats" class="min-w-0 flex-1 text-right text-xs text-muted dark:text-night-muted">
+          {{ $t('{0} citations · {1} sources · {2} chapters · {3} named', [lkStats.citations, lkStats.sources, lkStats.chapters, lkStats.mentions]) }}
+        </p>
+      </div>
+
+      <div class="scrollbar-thin flex-1 overflow-y-auto p-4">
+        <p v-if="lk.error" class="mb-3 flex gap-2 rounded-2xl bg-clay-100 px-3 py-2 text-sm text-clay-500 dark:bg-clay-500/15"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic><span class="flex-1">{{ lk.error }}</span><button type="button" class="underline" @click="loadLinks">{{ $t('Try again') }}</button></p>
+        <p v-if="!lk.data && !lk.error" class="text-sm text-muted dark:text-night-muted">{{ $t('Loading…') }}</p>
+        <div v-else-if="lkEmpty" class="rounded-2xl border border-dashed border-line p-5 text-center text-sm text-muted dark:border-night-line dark:text-night-muted">
+          <p class="font-medium text-ink dark:text-night-ink">{{ $t('The text is not linked to the library yet') }}</p>
+          <p class="mt-1">{{ $t('Links appear here as soon as the text cites a source (Author, year, p. N) or names a concept, a person or a topic of the library. The list follows the text while you write.') }}</p>
+        </div>
+
+        <!-- The list -->
+        <div v-else-if="lk.data && lk.tab==='list'" class="space-y-6">
+          <p v-if="lkStats.unresolved" class="flex gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300"><ic name="alert" class="mt-0.5 size-4 shrink-0"></ic>{{ $t('{0} of the cited works were not found in the library. Check the author and the year, or add the source.', [lkStats.unresolved]) }}</p>
+
+          <section v-if="lk.data.works.length">
+            <h3 class="eyebrow">{{ $t('Cited sources') }} · {{ lk.data.works.length }}</h3>
+            <ul class="mt-2 space-y-2">
+              <li v-for="w in lk.data.works" :key="w.id" :class="['rounded-2xl border p-3 text-sm', w.source ? 'border-line dark:border-night-line' : 'border-clay-300 bg-clay-100/40 dark:border-clay-500/40 dark:bg-clay-500/10']">
+                <div class="flex items-start gap-2">
+                  <span :class="['mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg', w.source ? typeInfo('source').soft : 'bg-clay-100 text-clay-500 dark:bg-clay-500/15']"><ic :name="w.source ? 'book' : 'alert'" class="size-3.5"></ic></span>
+                  <div class="min-w-0 flex-1">
+                    <p class="font-medium">{{ w.label }}<span v-if="w.pages.length" class="font-normal text-muted dark:text-night-muted">, {{ $t('p. {0}', [w.pages.join(', ')]) }}</span></p>
+                    <a v-if="w.source" :href="pageHref(w.source.slug)" target="_blank" rel="noopener" class="block truncate text-sage-700 underline-offset-2 hover:underline dark:text-sage-200" :title="$t('Opens the page in a new tab')">{{ w.source.title }}</a>
+                    <p v-else class="text-xs text-clay-500">{{ $t('There is no such source in the library') }}</p>
+                    <p v-if="w.others.length" class="mt-1 text-xs text-muted dark:text-night-muted">{{ $t('Or another work of the same year:') }} <a v-for="(o,i) in w.others" :key="o.slug" :href="pageHref(o.slug)" target="_blank" rel="noopener" class="underline">{{ o.title }}{{ i < w.others.length - 1 ? ', ' : '' }}</a></p>
+                  </div>
+                  <span class="chip shrink-0 bg-ink/5 text-xs tabular-nums dark:bg-white/10" :title="$t('Citations in the text: {0}', [w.count])">×{{ w.count }}</span>
+                </div>
+                <div v-if="w.chapters.length" class="mt-2 flex flex-wrap gap-1.5 pl-8">
+                  <a v-for="c in w.chapters" :key="c.slug" :href="pageHref(c.slug)" target="_blank" rel="noopener" :class="['chip border px-2 py-0.5 text-xs hover:border-sage-300', 'border-line dark:border-night-line']" :title="$t('The cited pages {0} fall in this chapter', [c.pages.join(', ')])"><ic name="bookmark" class="size-3"></ic>{{ c.title }}<span v-if="c.pages.length" class="text-muted">· {{ $t('p. {0}', [c.pages.join(', ')]) }}</span></a>
+                </div>
+                <div class="mt-2 flex flex-wrap items-center gap-1.5 pl-8 text-xs text-muted dark:text-night-muted">
+                  <span v-if="w.sections.length" class="min-w-0 truncate">{{ $t('In: {0}', [w.sections.join(' · ')]) }}</span>
+                  <span v-if="w.secondary" class="chip bg-ink/5 dark:bg-white/10">{{ $t('secondary citation') }}</span>
+                  <span v-if="!w.inBib && !w.secondary" class="chip bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300" :title="$t('The bibliography has no entry for this citation')">{{ $t('not in the bibliography') }}</span>
+                  <span class="flex-1"></span>
+                  <button type="button" class="btn-ghost !px-2 !py-0.5 text-xs" @click="nextPlace(w.id, w.places)"><ic name="arrowDown" class="size-3.5"></ic>{{ placeLabel(w.id, w.places) }}</button>
+                </div>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="lk.data.bibOnly.length || lk.data.recorded.length">
+            <h3 class="eyebrow">{{ $t('Only in the bibliography') }} · {{ lk.data.bibOnly.length + lk.data.recorded.length }}</h3>
+            <p class="mt-1 text-xs text-muted dark:text-night-muted">{{ isStory ? $t('A literary text does not cite in the text: these are the works it is based on.') : $t('Entries that the text does not cite.') }}</p>
+            <ul class="mt-2 space-y-1.5 text-sm">
+              <li v-for="(b,i) in lk.data.bibOnly" :key="'b'+i" class="flex items-start gap-2">
+                <ic :name="b.source ? 'book' : 'alert'" :class="['mt-0.5 size-4 shrink-0', b.source ? 'text-clay-500' : 'text-muted']"></ic>
+                <span class="min-w-0 flex-1"><a v-if="b.source" :href="pageHref(b.source.slug)" target="_blank" rel="noopener" class="text-sage-700 hover:underline dark:text-sage-200">{{ b.source.title }}</a><span v-else class="text-muted">{{ b.text }}</span></span>
+              </li>
+              <li v-for="r in lk.data.recorded" :key="r.slug" class="flex items-start gap-2">
+                <ic name="book" class="mt-0.5 size-4 shrink-0 text-clay-500"></ic>
+                <span class="min-w-0 flex-1"><a v-if="!r.missing" :href="pageHref(r.slug)" target="_blank" rel="noopener" class="text-sage-700 hover:underline dark:text-sage-200">{{ r.title }}</a><span v-else class="text-muted line-through">{{ r.title }}</span> <span class="text-xs text-muted">· {{ $t('recorded when the text was written') }}</span></span>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="lk.data.mentions.length">
+            <h3 class="eyebrow">{{ $t('Named in the text') }} · {{ lk.data.mentions.length }}</h3>
+            <p class="mt-1 text-xs text-muted dark:text-night-muted">{{ $t('Concepts, people and topics of the library whose name (or another spelling) appears in the text.') }}</p>
+            <ul class="mt-2 divide-y divide-line dark:divide-night-line">
+              <li v-for="m in lk.data.mentions" :key="m.slug" class="flex items-start gap-2 py-2 text-sm">
+                <span :class="['mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg', typeInfo(m.type).soft]"><ic :name="typeInfo(m.type).icon" class="size-3.5"></ic></span>
+                <div class="min-w-0 flex-1">
+                  <a :href="pageHref(m.slug)" target="_blank" rel="noopener" class="font-medium hover:underline" :title="$t('Opens the page in a new tab')">{{ m.title }}</a>
+                  <span class="text-xs text-muted dark:text-night-muted"> · {{ typeInfo(m.type).label }} · ×{{ m.count }}</span>
+                  <p v-if="m.sources.length" class="text-xs text-muted dark:text-night-muted">{{ $t('Rests on the cited:') }} {{ m.sources.map((s) => lk.data.graph.nodes.find((n) => n.id === s)?.title || s).join(' · ') }}</p>
+                </div>
+                <button type="button" class="btn-ghost shrink-0 !px-2 !py-0.5 text-xs" @click="nextPlace(m.slug, m.places)"><ic name="arrowDown" class="size-3.5"></ic>{{ placeLabel(m.slug, m.places) }}</button>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="lk.data.picked.length">
+            <h3 class="eyebrow">{{ $t('Chosen in the graph') }} · {{ $t('{0} of {1} used', [lkStats.pickedUsed, lkStats.picked]) }}</h3>
+            <ul class="mt-2 space-y-1 text-sm">
+              <li v-for="p in lk.data.picked" :key="p.slug" class="flex items-center gap-2">
+                <span :class="['size-2 shrink-0 rounded-full', p.use==='unused' || p.use==='missing' ? 'border border-muted' : 'bg-sage-600 dark:bg-sage-300']"></span>
+                <a v-if="!p.missing" :href="pageHref(p.slug)" target="_blank" rel="noopener" class="min-w-0 truncate hover:underline">{{ p.title }}</a><span v-else class="min-w-0 truncate text-muted line-through">{{ p.title }}</span>
+                <span :class="['shrink-0 text-xs', p.use==='unused' || p.use==='missing' ? 'text-amber-700 dark:text-amber-300' : 'text-muted dark:text-night-muted']">· {{ useLabel(p.use) }}</span>
+              </li>
+            </ul>
+          </section>
+        </div>
+
+        <!-- The graph -->
+        <div v-else-if="lk.data && lk.tab==='graph'">
+          <links-graph ref="lgraph" :graph="lk.data.graph" :selected="lk.sel" @select="lk.sel = $event"></links-graph>
+          <div v-if="lkSel" class="mt-3 rounded-2xl border border-line p-3 text-sm dark:border-night-line">
+            <div class="flex items-start gap-2">
+              <span :class="['mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg', lkSel.role==='missing' ? 'bg-clay-100 text-clay-500 dark:bg-clay-500/15' : typeInfo(lkSel.type).soft]"><ic :name="lkSel.role==='missing' ? 'alert' : typeInfo(lkSel.type).icon" class="size-3.5"></ic></span>
+              <div class="min-w-0 flex-1">
+                <p class="font-medium">{{ lkSel.title }}</p>
+                <p class="text-xs text-muted dark:text-night-muted">{{ lkSel.info }}<template v-if="lkSel.picked"> · {{ $t('chosen in the graph') }}</template></p>
+                <p v-for="(l,i) in lkSel.lines" :key="i" class="text-xs text-muted dark:text-night-muted">{{ l }}</p>
+              </div>
+              <button type="button" class="btn-ghost !p-1 text-muted" :aria-label="$t('Hide')" @click="lk.sel=null"><ic name="x" class="size-3.5"></ic></button>
+            </div>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <button v-if="lkSel.places.length" type="button" class="btn-soft !px-3 !py-1 text-xs" @click="nextPlace('g:' + lkSel.id, lkSel.places)"><ic name="arrowDown" class="size-3.5"></ic>{{ placeLabel('g:' + lkSel.id, lkSel.places) }}</button>
+              <a v-if="lkSel.slug" :href="pageHref(lkSel.slug)" target="_blank" rel="noopener" class="btn-ghost !px-3 !py-1 text-xs"><ic name="external" class="size-3.5"></ic>{{ $t('Open the page') }}</a>
+            </div>
+          </div>
+          <p v-else class="mt-3 text-xs text-muted dark:text-night-muted">{{ $t('Click a point to see where it is in the text. The text is in the middle; drag = move, wheel = zoom.') }}</p>
+        </div>
       </div>
     </aside>
     </transition>
@@ -3662,6 +3791,29 @@ npm run restore -- /path/to/copy --apply</pre>
       <p class="mt-3 text-xs text-muted dark:text-night-muted">{{ $t('An included book brings its chapters; an included concept, person or topic brings the sources and chapters it cites, so that the text can cite them.') }}</p>
     </div>
   </div>
+</div>
+</script>
+
+<!-- The links of a text with the library, as a graph (in the editor of "Write with the wiki") -->
+<script type="text/x-template" id="tpl-links-graph">
+<div>
+  <div class="relative h-[420px] overflow-hidden rounded-3xl border border-line bg-panel dark:border-night-line dark:bg-night-panel">
+    <canvas ref="canvas" class="absolute inset-0 size-full cursor-grab touch-none active:cursor-grabbing" role="img" :aria-label="$t('Graph of the links of the text with the library. The same links are in the list.')"></canvas>
+    <button type="button" class="btn-ghost absolute right-2 top-2 !p-1.5 text-muted" :title="$t('Fit to the window')" :aria-label="$t('Fit to the window')" @click="refit"><ic name="focus" class="size-4"></ic></button>
+    <div v-if="hover" class="card pointer-events-none absolute z-10 max-w-[15rem] px-3 py-1.5 text-sm" :style="{ left: Math.min(hover.x + 14, 9999) + 'px', top: hover.y + 14 + 'px' }">
+      <span class="font-medium">{{ hover.title }}</span>
+      <span v-if="hover.role!=='text' && hover.role!=='missing'" class="text-xs text-muted"> · {{ typeInfo(hover.type).label }}</span>
+    </div>
+    <p v-if="!graph || graph.nodes.length < 2" class="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted">{{ $t('Nothing is linked yet.') }}</p>
+  </div>
+  <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted dark:text-night-muted">
+    <span class="flex items-center gap-1"><span class="size-2.5 rounded-full bg-ink dark:bg-night-ink"></span>{{ $t('the text') }}</span>
+    <span v-for="t in ['source','chapter','concept','entity','topic']" :key="t" class="flex items-center gap-1"><span class="size-2 rounded-full" :style="{ background: TYPES[t]?.hex }"></span>{{ typeInfo(t).plural }}</span>
+    <span class="flex items-center gap-1"><span class="size-2.5 rounded-full border-2 border-dashed border-[#d14b3a]"></span>{{ $t('not in the library') }}</span>
+    <span class="flex items-center gap-1"><span class="size-2.5 rounded-full border-2 border-dashed border-muted"></span>{{ $t('chosen, not used') }}</span>
+    <span class="flex items-center gap-1"><span class="size-2.5 rounded-full ring-2 ring-sage-500"></span>{{ $t('chosen in the graph') }}</span>
+  </div>
+  <p class="mt-1 text-[11px] text-muted dark:text-night-muted">{{ $t('Solid line: cited · dashed: named in the text · dotted: rests on a cited source') }}</p>
 </div>
 </script>
 
