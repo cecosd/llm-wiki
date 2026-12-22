@@ -2493,6 +2493,157 @@ const PickGraph = defineComponent({
   },
 });
 
+// ---------- The links of a text with the library, as a graph (the panel "Links to the library" in the editor) ----------
+// The text is the point in the middle; around it the cited sources (and the chapters of the cited pages), the concepts, people
+// and topics named in the text, the citations not found in the library and the pages chosen in the graph that are not used yet.
+const LINK_EDGE = {
+  cite: { w: 2, dash: [] }, part: { w: 1.3, dash: [] }, name: { w: 1.2, dash: [5, 4] },
+  rests: { w: 1, dash: [1.5, 3] }, bib: { w: 1, dash: [6, 4] }, wiki: { w: 0.8, dash: [] },
+};
+const LinksGraph = defineComponent({
+  template: '#tpl-links-graph',
+  props: { graph: Object, selected: String },
+  emits: ['select'],
+  data: () => ({ ...shared, hover: null }),
+  watch: {
+    graph() { this.build(); },
+    selected() { this.draw(); },
+  },
+  mounted() {
+    this.view = { x: 0, y: 0, k: 1 }; this.pos = new Map(); this.nodes = []; this.edges = [];
+    this.setup(); this.build();
+  },
+  beforeUnmount() { cancelAnimationFrame(this.raf); this.ro?.disconnect(); },
+  methods: {
+    radius(n) { return n.role === 'text' ? 13 : n.role === 'chapter' ? 4 + Math.sqrt(n.weight || 1) * 1.6 : 5 + Math.sqrt(n.weight || 1) * 2.6; },
+    build() {
+      const g = this.graph || { nodes: [], edges: [] };
+      const nodes = g.nodes.map((n, i) => {
+        const o = this.pos.get(n.id), a = (i / Math.max(1, g.nodes.length)) * Math.PI * 2, far = n.role === 'unused' ? 240 : 150;
+        const node = { ...n, x: o?.x ?? (n.role === 'text' ? 0 : Math.cos(a) * far + Math.random() * 10), y: o?.y ?? (n.role === 'text' ? 0 : Math.sin(a) * far + Math.random() * 10), vx: 0, vy: 0, fixed: n.role === 'text' };
+        node.r = this.radius(node);
+        return node;
+      });
+      this.pos = new Map(nodes.map((n) => [n.id, n]));
+      this.nodes = nodes;
+      this.edges = g.edges.map(([a, b, kind]) => [this.pos.get(a), this.pos.get(b), kind]).filter(([a, b]) => a && b);
+      this.labels = new Set(nodes.length <= 30 ? nodes.map((n) => n.id) : [...nodes].sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, 18).map((n) => n.id));
+      this.autoFit = !this.touched; this.alpha = this.alpha > 0.1 ? Math.max(this.alpha, 0.5) : 0.9;
+      this.tick();
+    },
+    setup() {
+      const c = this.$refs.canvas;
+      const resize = () => {
+        const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+        c.width = r.width * dpr; c.height = r.height * dpr; this.dpr = dpr; this.w = r.width; this.hgt = r.height;
+        if (this.autoFit || !this.touched) this.fit();
+        this.draw();
+      };
+      this.ro = new ResizeObserver(resize); this.ro.observe(c);
+      const toWorld = (ev) => { const r = c.getBoundingClientRect(); return { sx: ev.clientX - r.left, sy: ev.clientY - r.top, x: (ev.clientX - r.left - this.w / 2 - this.view.x) / this.view.k, y: (ev.clientY - r.top - this.hgt / 2 - this.view.y) / this.view.k }; };
+      const pick = (p) => this.nodes.find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < (n.r + 5) ** 2);
+      let drag = null, moved = false;
+      c.addEventListener('pointerdown', (ev) => {
+        const p = toWorld(ev), n = pick(p); moved = false;
+        drag = n ? { node: n, x0: ev.clientX, y0: ev.clientY, was: n.fixed } : { pan: true, x0: ev.clientX - this.view.x, y0: ev.clientY - this.view.y, sx: ev.clientX, sy: ev.clientY };
+        c.setPointerCapture(ev.pointerId);
+      });
+      c.addEventListener('pointermove', (ev) => {
+        const p = toWorld(ev);
+        if (drag?.node) {
+          if (Math.abs(ev.clientX - drag.x0) + Math.abs(ev.clientY - drag.y0) > 4) moved = true;
+          if (moved) { this.touched = true; this.autoFit = false; drag.node.x = p.x; drag.node.y = p.y; drag.node.fixed = true; this.alpha = Math.max(this.alpha, 0.3); this.tick(); }
+        } else if (drag?.pan) {
+          if (Math.abs(ev.clientX - drag.sx) + Math.abs(ev.clientY - drag.sy) > 4) { moved = true; this.touched = true; this.autoFit = false; }
+          this.view.x = ev.clientX - drag.x0; this.view.y = ev.clientY - drag.y0; this.draw();
+        } else { const n = pick(p); this.hover = n ? { id: n.id, title: n.title, role: n.role, type: n.type, x: p.sx, y: p.sy } : null; c.style.cursor = n ? 'pointer' : ''; this.draw(); }
+      });
+      c.addEventListener('pointerup', () => {
+        if (drag?.node) { drag.node.fixed = drag.node.role === 'text' || (moved ? false : drag.was); if (!moved) this.$emit('select', drag.node.id); }
+        else if (drag?.pan && !moved) this.$emit('select', null);
+        drag = null;
+      });
+      c.addEventListener('pointerleave', () => { if (this.hover) { this.hover = null; this.draw(); } });
+      c.addEventListener('wheel', (ev) => {
+        ev.preventDefault(); this.touched = true; this.autoFit = false;
+        const k = Math.min(4, Math.max(0.2, this.view.k * Math.exp(-ev.deltaY * 0.0015)));
+        const r = c.getBoundingClientRect(), mx = ev.clientX - r.left - this.w / 2, my = ev.clientY - r.top - this.hgt / 2;
+        this.view.x = mx - (mx - this.view.x) * (k / this.view.k); this.view.y = my - (my - this.view.y) * (k / this.view.k); this.view.k = k; this.draw();
+      }, { passive: false });
+    },
+    refit() { this.touched = false; this.autoFit = true; this.fit(); this.draw(); },
+    tick() {
+      cancelAnimationFrame(this.raf);
+      const step = () => {
+        const N = this.nodes, a = this.alpha;
+        for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+          const p = N[i], q = N[j]; let dx = q.x - p.x, dy = q.y - p.y; const d2 = dx * dx + dy * dy || 0.01, d = Math.sqrt(d2), f = (2200 / d2) * a;
+          dx /= d; dy /= d; p.vx -= dx * f; p.vy -= dy * f; q.vx += dx * f; q.vy += dy * f;
+        }
+        for (const [p, q, kind] of this.edges) {
+          const want = kind === 'part' ? 55 : kind === 'wiki' ? 130 : 105, s = kind === 'wiki' ? 0.008 : 0.025;
+          const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1, f = (d - want) * s * a;
+          p.vx += (dx / d) * f; p.vy += (dy / d) * f; q.vx -= (dx / d) * f; q.vy -= (dy / d) * f;
+        }
+        for (const n of N) { const g = n.role === 'unused' ? 0.002 : 0.006; n.vx -= n.x * g * a; n.vy -= n.y * g * a; if (!n.fixed) { n.x += n.vx; n.y += n.vy; } n.vx *= 0.6; n.vy *= 0.6; }
+        this.alpha *= 0.975;
+        if (this.autoFit) this.fit();
+        this.draw();
+        if (this.alpha > 0.02) this.raf = requestAnimationFrame(step); else this.autoFit = false;
+      };
+      this.raf = requestAnimationFrame(step);
+    },
+    fit() {
+      if (!this.nodes.length || !this.w) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const n of this.nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r + 14); }
+      const k = Math.min(1.8, (this.w - 50) / Math.max(1, x1 - x0), (this.hgt - 70) / Math.max(1, y1 - y0));
+      this.view.k = Math.max(0.2, k); this.view.x = -((x0 + x1) / 2) * this.view.k; this.view.y = -((y0 + y1) / 2) * this.view.k;
+    },
+    colorOf(n, dark) {
+      if (n.role === 'text') return dark ? '#ece7dc' : '#26231e';
+      if (n.role === 'missing') return '#d14b3a';
+      if (n.role === 'unused') return dark ? '#8d877c' : '#9d958a';
+      return TYPES[n.type]?.hex || '#9a9488';
+    },
+    draw() {
+      const c = this.$refs.canvas; if (!c || !this.w) return;
+      const ctx = c.getContext('2d'), dark = document.documentElement.classList.contains('dark'), k = this.view.k;
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); ctx.clearRect(0, 0, this.w, this.hgt);
+      ctx.translate(this.w / 2 + this.view.x, this.hgt / 2 + this.view.y); ctx.scale(k, k);
+      const sel = this.selected, hid = this.hover?.id;
+      const near = new Set();
+      for (const [p, q] of this.edges) { if (p.id === sel || p.id === hid) near.add(q.id); if (q.id === sel || q.id === hid) near.add(p.id); }
+      for (const [p, q, kind] of this.edges) {
+        const st = LINK_EDGE[kind] || LINK_EDGE.wiki, lit = [sel, hid].some((x) => x && (p.id === x || q.id === x));
+        const base = kind === 'wiki' ? (dark ? 'rgba(255,255,255,.08)' : 'rgba(38,35,30,.09)') : kind === 'cite' ? (dark ? 'rgba(219,162,124,.55)' : 'rgba(194,112,61,.5)') : (dark ? 'rgba(255,255,255,.28)' : 'rgba(38,35,30,.28)');
+        ctx.strokeStyle = lit ? (dark ? 'rgba(177,211,198,.85)' : 'rgba(47,111,98,.75)') : q.role === 'missing' || p.role === 'missing' ? 'rgba(209,75,58,.55)' : base;
+        ctx.lineWidth = (lit ? st.w + 0.8 : st.w) / k; ctx.setLineDash(st.dash.map((x) => x / k));
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      for (const n of this.nodes) {
+        const focus = sel || hid, dim = focus && n.id !== focus && !near.has(n.id) && n.role !== 'text';
+        ctx.globalAlpha = dim ? 0.3 : n.role === 'bib' ? 0.6 : 1;
+        const col = this.colorOf(n, dark);
+        ctx.beginPath(); ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        if (n.role === 'missing' || n.role === 'unused') {
+          ctx.fillStyle = dark ? '#1d1b18' : '#fffdf8'; ctx.fill();
+          ctx.setLineDash([3 / k, 2.5 / k]); ctx.lineWidth = 2 / k; ctx.strokeStyle = col; ctx.stroke(); ctx.setLineDash([]);
+        } else { ctx.fillStyle = col; ctx.fill(); }
+        if (n.picked) { ctx.lineWidth = 2.5 / k; ctx.strokeStyle = dark ? 'rgba(143,196,178,.8)' : 'rgba(47,111,98,.7)'; ctx.beginPath(); ctx.arc(n.x, n.y, n.r + 4, 0, Math.PI * 2); ctx.stroke(); }
+        if (n.id === sel) { ctx.lineWidth = 3 / k; ctx.strokeStyle = dark ? '#ece7dc' : '#26231e'; ctx.beginPath(); ctx.arc(n.x, n.y, n.r + (n.picked ? 8 : 4), 0, Math.PI * 2); ctx.stroke(); }
+        if (n.role === 'text' || n.id === sel || n.id === hid || this.labels?.has(n.id) || k > 1.5) {
+          ctx.globalAlpha = dim ? 0.45 : 1;
+          ctx.font = `${n.role === 'text' || n.id === sel ? 600 : 400} ${11 / Math.max(0.6, k)}px Inter, system-ui, sans-serif`; ctx.fillStyle = dark ? '#ece7dc' : '#26231e'; ctx.textAlign = 'center';
+          ctx.fillText(String(n.title || '').slice(0, n.role === 'text' ? 40 : 30), n.x, n.y + n.r + 12 / Math.max(0.6, k));
+        }
+        ctx.globalAlpha = 1;
+      }
+    },
+  },
+});
+
 // ---------- A new text: the kind, the topic, what goes in, how it is written ----------
 const WriteNew = defineComponent({
   template: '#tpl-write-new',
@@ -2652,6 +2803,8 @@ const WriteView = defineComponent({
       cont: { instruction: '', words: 600, busy: false, waited: 0, error: '', note: '' },
       // Review with the wiki (the wiki-review skill): fix = a fixed text + a report, report = only a report
       rev: { instruction: '', mode: store.get('write:revmode', 'fix') === 'report' ? 'report' : 'fix', busy: false, waited: 0, error: '', note: '', report: '', reportPath: '', open: true },
+      // The links of the text with the library at this moment: a list and a graph in a panel on the right
+      lk: { open: store.get('write:linksopen', '0') === '1', tab: store.get('write:linkstab', 'list') === 'graph' ? 'graph' : 'list', wide: store.get('write:linkswide', '0') === '1', data: null, busy: false, error: '', sel: null, at: '', idx: {} },
     };
   },
   computed: {
@@ -2692,6 +2845,27 @@ const WriteView = defineComponent({
       const by = new Map((this.pages || []).map((p) => [p.slug, p]));
       return (this.doc?.cites || []).map((s) => ({ slug: s, title: by.get(s)?.title || s, missing: !by.has(s) }));
     },
+    // what the links depend on: the text and the pages chosen in the graph (only while the panel is open)
+    linksKey() { return this.lk.open && this.doc ? `${this.picked.join(',')}\u0000${this.body}` : ''; },
+    lkStats() { return this.lk.data?.stats || null; },
+    lkEmpty() { const d = this.lk.data; return !!d && !d.works.length && !d.bibOnly.length && !d.recorded.length && !d.mentions.length && !d.picked.length; },
+    // the point chosen in the graph: what it is and where it is in the text
+    lkSel() {
+      const d = this.lk.data, id = this.lk.sel;
+      const n = d && id && d.graph.nodes.find((x) => x.id === id);
+      if (!n || n.role === 'text') return null;
+      let places = [], lines = [];
+      if (n.role === 'cited' || n.role === 'missing') {
+        const ws = d.works.filter((w) => (n.role === 'missing' ? w.id === id : w.source?.slug === id));
+        places = ws.flatMap((w) => w.places);
+        lines = ws.map((w) => `${w.label}${w.pages.length ? ', ' + $t('p. {0}', [w.pages.join(', ')]) : ''}`);
+      } else if (n.role === 'chapter') {
+        const ws = d.works.filter((w) => w.chapters.some((c) => c.slug === id));
+        places = ws.flatMap((w) => w.places);
+        lines = ws.map((w) => `${w.label}, ${$t('p. {0}', [w.chapters.find((c) => c.slug === id).pages.join(', ')])}`);
+      } else if (n.role === 'named') places = d.mentions.find((m) => m.slug === id)?.places || [];
+      return { ...n, slug: n.role === 'missing' ? null : n.id, places: [...places].sort((a, b) => a.at - b.at), lines, info: this.roleInfo(n) };
+    },
     pickedPages() {
       const by = new Map((this.pages || []).map((p) => [p.slug, p]));
       return this.picked.map((s) => ({ slug: s, title: by.get(s)?.title || s, type: by.get(s)?.type || 'other', missing: !by.has(s) }));
@@ -2709,6 +2883,7 @@ const WriteView = defineComponent({
     body() { this.scheduleSave(); },
     metaKey() { this.scheduleSave(); },
     mode() { this.$nextTick(() => this.onScroll()); },
+    linksKey(k, old) { if (k && old) this.scheduleLinks(); else if (k) this.loadLinks(); },
   },
   created() { loadKinds(); },
   mounted() {
@@ -2719,7 +2894,7 @@ const WriteView = defineComponent({
   },
   beforeUnmount() {
     window.removeEventListener('keydown', this.onKey); window.removeEventListener('beforeunload', this.onLeave); window.removeEventListener('scroll', this.onScrollRaf);
-    this.cancelCont(); this.cancelBlock(); this.cancelRev(); clearTimeout(this.ft); clearTimeout(this.flashT); clearTimeout(this.saveT);
+    this.cancelCont(); this.cancelBlock(); this.cancelRev(); clearTimeout(this.ft); clearTimeout(this.flashT); clearTimeout(this.saveT); clearTimeout(this.linksT);
     if (this.dirty) this.save(true); // we do not lose what was written when leaving the page
   },
   methods: {
@@ -2728,7 +2903,63 @@ const WriteView = defineComponent({
     genreLabel(g) { return kindOf(g)?.label || (isOwnKind(g) ? $t('Own kind of text') : GENRE_LIST[0].label); },
     kindIcon(g) { return kindIcon(kindOf(g)); },
     setEdLevel(id) { this.ed.level = id; store.set('writeedlevel', id); },
-    toggleHelp() { this.ed.open = !this.ed.open; store.set('write:aiopen', this.ed.open ? '1' : '0'); },
+    toggleHelp() { this.ed.open = !this.ed.open; store.set('write:aiopen', this.ed.open ? '1' : '0'); if (this.ed.open && this.lk.open) this.setLinks(false); },
+    // The panel "Links to the library": one panel on the right at a time, so opening it closes the help of the model
+    setLinks(on) {
+      this.lk.open = on; store.set('write:linksopen', on ? '1' : '0');
+      if (on && this.ed.open) { this.ed.open = false; store.set('write:aiopen', '0'); }
+    },
+    setLinksTab(t) { this.lk.tab = t; store.set('write:linkstab', t); },
+    setLinksWide(on) { this.lk.wide = on; store.set('write:linkswide', on ? '1' : '0'); },
+    scheduleLinks() { clearTimeout(this.linksT); this.linksT = setTimeout(() => this.loadLinks(), 800); },
+    async loadLinks() {
+      clearTimeout(this.linksT);
+      if (!this.doc || !this.id) return;
+      const seq = (this.linksSeq = (this.linksSeq || 0) + 1);
+      this.lk.busy = true;
+      try {
+        const r = await api('/api/drafts/' + encodeURIComponent(this.id) + '/links', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: this.body, pages: this.picked }) });
+        const d = await r.json().catch(() => ({}));
+        if (seq !== this.linksSeq) return;
+        if (!r.ok || !d.graph) { this.lk.error = d.error || $t('I could not'); return; }
+        this.lk.data = Vue.markRaw(d); this.lk.error = ''; this.lk.idx = {};
+        if (this.lk.sel && !d.graph.nodes.some((n) => n.id === this.lk.sel)) this.lk.sel = null;
+        this.lk.at = new Date().toLocaleTimeString(I18N.lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch { if (seq === this.linksSeq) this.lk.error = $t('The server is not responding.'); }
+      finally { if (seq === this.linksSeq) this.lk.busy = false; }
+    },
+    roleInfo(n) {
+      return ({
+        cited: $t('Citations in the text: {0}', [n.weight]), chapter: $t('A chapter of a cited book: the cited pages fall in it'),
+        named: $t('Mentions in the text: {0}', [n.weight]), missing: $t('Cited, but there is no such source in the library'),
+        bib: $t('In the bibliography or recorded when the text was written, not cited in the text'), unused: $t('Chosen in the graph, not used in the text yet'),
+      })[n.role] || '';
+    },
+    useLabel(u) { return ({ cited: $t('cited'), named: $t('named in the text'), through: $t('through the sources it cites'), unused: $t('not used yet'), missing: $t('no longer in the library') })[u] || u; },
+    pageHref: (slug) => '#/p/' + encodeURIComponent(slug),
+    // To the place in the text: in "Preview" the paragraph is marked, in "Editing" the citation itself is selected
+    goToPlace(p) {
+      if (!p) return;
+      if (this.mode === 'edit') {
+        const t = this.$refs.raw; if (!t) return;
+        const at = Math.min(p.at, this.body.length), line = this.body.slice(0, at).split('\n').length - 1, lh = parseFloat(getComputedStyle(t).lineHeight) || 22;
+        t.focus(); t.setSelectionRange(at, Math.min(this.body.length, at + p.len)); t.scrollTop = Math.max(0, line * lh - 80);
+        t.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      const b = this.blocks.find((x) => !x.title && p.at >= x.start && p.at <= x.end) || this.blocks.find((x) => x.start >= p.at);
+      if (!b) return;
+      this.flash = { start: b.start, end: b.end }; clearTimeout(this.flashT); this.flashT = setTimeout(() => { this.flash = null; }, 2500);
+      this.$nextTick(() => document.getElementById('wblk-' + b.i)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    },
+    // "To the place" again and again goes through all the places of one item
+    nextPlace(key, places) {
+      if (!places?.length) return;
+      const i = ((this.lk.idx[key] ?? -1) + 1) % places.length;
+      this.lk.idx = { ...this.lk.idx, [key]: i };
+      this.goToPlace(places[i]);
+    },
+    placeLabel(key, places) { const i = this.lk.idx[key]; return places.length > 1 ? (i == null ? $t('To the place ({0})', [places.length]) : $t('Next ({0} of {1})', [i + 1, places.length])) : $t('To the place'); },
     toggleOutline() { this.outlineOpen = !this.outlineOpen; store.set('write:outline', this.outlineOpen ? '1' : '0'); },
     async removeDraft(d) {
       if (!confirm($t('Delete “{0}”?\n\nThe file is moved to drafts/.trash/ and can be brought back from there.', [d.title]))) return;
@@ -2939,6 +3170,7 @@ const WriteView = defineComponent({
       this.cancelCont(); this.cancelBlock(); this.cancelRev(); this.cont.note = ''; this.rev.note = ''; this.rev.report = ''; this.rev.reportPath = ''; this.rev.error = '';
       this.blk.open = ''; this.undoStack = []; this.flash = null; this.titleEdit = null; this.fileEdit = null; this.saveError = '';
       this.doc = null; this.loadError = false; this.mode = 'preview';
+      this.lk.data = null; this.lk.sel = null; this.lk.error = ''; this.lk.idx = {};
       let w = []; try { w = JSON.parse(store.get('writewarn:' + this.id, '[]')); } catch {}
       this.warnings = w; store.set('writewarn:' + this.id, '[]');
       try {
@@ -3747,6 +3979,7 @@ app.component('path-view', PathView);
 app.component('write-view', WriteView);
 app.component('write-new', WriteNew);
 app.component('pick-graph', PickGraph);
+app.component('links-graph', LinksGraph);
 app.component('text-types-settings', TextTypesSettings);
 app.component('find-view', FindView);
 app.component('scan-view', ScanView);

@@ -100,15 +100,15 @@ export function citationsOf(md) {
         let who = c.who;
         if (!who) who = main.slice(Math.max(0, m.index - 90), m.index).match(NARRATIVE)?.[1] || '';
         if (!who || !/\p{L}/u.test(who) || who.length > 90) continue;
-        found.push({ ...c, who, key: keyOf(who) });
+        found.push({ ...c, who, key: keyOf(who), at: m.index, len: m[0].length });
       }
     }
   }
   return found.filter((c) => c.key);
 }
 
-const entryYears = (e) => [...new Set([...String(e).matchAll(new RegExp(String.raw`\((${YEAR})[a-zа-я]?[),]|(?:published|публикувана)\s+(${YEAR})`, 'giu'))].map((x) => x[1] || x[2]))];
-const entryKey = (e) => fold(String(e).replace(/^[\s*_]+/, '').match(/^[\p{L}'’-]+/u)?.[0] || '');
+export const entryYears = (e) => [...new Set([...String(e).matchAll(new RegExp(String.raw`\((${YEAR})[a-zа-я]?[),]|(?:published|публикувана)\s+(${YEAR})`, 'giu'))].map((x) => x[1] || x[2]))];
+export const entryKey = (e) => fold(String(e).replace(/^[\s*_]+/, '').match(/^[\p{L}'’-]+/u)?.[0] || '');
 
 /** The match between the citations and the bibliography: citations without an entry and entries without a citation */
 export function citationCheck(md) {
@@ -142,7 +142,7 @@ const better = (a, b) => (/-copy$/.test(a.slug) - /-copy$/.test(b.slug)) || (!a.
  * title carries the name of the author ("Leaving well alone (Paterson)") and whose book is from the same year.
  * Returns { page, file } (file is the page with raw_path and page_offset: the book, or the chapter if it has its own file).
  */
-function sourceFor(c, pages, bySlug) {
+export function sourceFor(c, pages, bySlug) {
   const all = pages.filter((p) => p.data.type === 'source' && c.years.some((y) => yearsOf(p.data).includes(y))
     && [entryKey(p.data.apa || ''), surnameOf([].concat(p.data.authors || [])[0] || '')].includes(c.key)).sort(better);
   // Another work of the same author from the same year (not a copy of the same page) is shown as a possibility
@@ -155,7 +155,7 @@ function sourceFor(c, pages, bySlug) {
   }
   return null;
 }
-const offsetOf = (p) => (p && /^-?\d+$/.test(String(p.data.page_offset ?? '').trim()) ? Number(p.data.page_offset) : null);
+export const offsetOf = (p) => (p && /^-?\d+$/.test(String(p.data.page_offset ?? '').trim()) ? Number(p.data.page_offset) : null);
 
 /** The map for the model and the passages of the originals (for a model without tools) */
 export function citeMap(md, pages) {

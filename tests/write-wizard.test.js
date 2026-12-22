@@ -128,3 +128,35 @@ test(T('claude', 'Pages chosen in the graph: the text rests exactly on them and 
   assert.ok(full.json.reads > 0 && part.json.reads > 0, JSON.stringify([full.json.reads, part.json.reads]));
   assert.ok(part.json.reads <= full.json.reads, 'never more than reading the whole wiki');
 });
+
+test(T('library', 'The links of a text with the library: cited sources, named concepts, citations not in the library and the chosen pages', 'Връзките на текста с библиотеката: цитирани източници, споменати понятия, цитати извън библиотеката и избраните страници'), async () => {
+  const b = await api(srv.port, 'POST', '/api/drafts', { title: 'Links', name: 'links-test' });
+  const body = '# Links\n\n## Intro\n\nEntropy grows (Sample, 2020, p. 3). Nobody knows (Nobody, 1999).\n\n## Bibliography\n\nSample, A. (2020). *Sample note*.\n\nOther, B. (2021). *Heat and entropy*.\n';
+  const r = await api(srv.port, 'POST', `/api/drafts/${b.json.id}/links`, { body, pages: ['other-2021-heat', 'entropy', 'gone-page'] });
+  assert.equal(r.status, 200, r.body);
+  const d = r.json, sample = d.works.find((w) => w.label === 'Sample, 2020');
+  assert.equal(sample.source.slug, 'sample-2020-note', 'the citation is linked to its source page');
+  assert.deepEqual(sample.pages, [3]);
+  assert.deepEqual(sample.sections, ['Intro'], 'the part of the text where it is cited');
+  assert.equal(sample.places[0].at, body.indexOf('(Sample'), 'the place in the text, to go to it');
+  assert.equal(sample.inBib, true);
+  const nobody = d.works.find((w) => w.label === 'Nobody, 1999');
+  assert.equal(nobody.source, null, 'a citation with no page in the library');
+  assert.equal(nobody.inBib, false);
+  assert.equal(d.stats.unresolved, 1);
+  assert.deepEqual(d.bibOnly.map((x) => x.source?.slug), ['other-2021-heat'], 'an entry that the text does not cite');
+  const ent = d.mentions.find((m) => m.slug === 'entropy');
+  assert.ok(ent, 'the concept named in the text');
+  assert.deepEqual(ent.sources, ['sample-2020-note'], 'and the cited source it rests on');
+  assert.deepEqual(Object.fromEntries(d.picked.map((p) => [p.slug, p.use])), { 'other-2021-heat': 'unused', entropy: 'named', 'gone-page': 'missing' });
+  const roles = Object.fromEntries(d.graph.nodes.map((n) => [n.id, n.role]));
+  assert.equal(roles['§text'], 'text');
+  assert.equal(roles['sample-2020-note'], 'cited');
+  assert.equal(roles['w:nobody|1999'], 'missing');
+  assert.equal(roles.entropy, 'named');
+  assert.equal(roles['other-2021-heat'], 'bib', 'an entry of the bibliography is on the graph too');
+  assert.ok(d.graph.edges.some(([a, c, k]) => a === '§text' && c === 'sample-2020-note' && k === 'cite'));
+  assert.ok(d.graph.edges.some(([a, c, k]) => a === 'entropy' && c === 'sample-2020-note' && k === 'rests'));
+  assert.doesNotMatch(box.read('drafts/links-test.md'), /Nobody/, 'nothing is saved');
+  assert.equal((await api(srv.port, 'POST', '/api/drafts/no-such-text/links', { body })).status, 404);
+});

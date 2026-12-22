@@ -21,6 +21,7 @@ import { importPaper } from './discover.js';
 import { heicToJpeg, newScan, savePart, finishScan, scanRecord, scanView, ocrScan, weakPages, readWeakWithModel } from './scan.js';
 import { estimate } from './estimate.js';
 import { reviewWithAI, saveReport } from './review.js';
+import { draftLinks } from './draft-links.js';
 import { checkSetup, testAI, accountTerms } from './setup.js';
 import { versionInfo, checkCode, quickCheck, installCodeUpdate, checkPackages, latestResults, runTests, testsBusy, applyUpdates, supervised, RESTART_CODE } from './updates.js';
 import { readCollections, saveCollection, deleteCollection, changeList, saveMenu } from './collections.js';
@@ -644,6 +645,13 @@ app.post('/api/drafts/:id/review', async (req, res) => {
   if (!r.ok) return fail(res, r);
   let reportPath = null; try { reportPath = saveReport(d.id, r.report); } catch { /* the report stays in the answer */ }
   res.json({ ...r, reportPath });
+});
+// The links of the text with the library at this moment (without a model, nothing is saved): the text comes as it is in the editor
+app.post('/api/drafts/:id/links', (req, res) => {
+  const b = req.body || {}, d = readDraft(req.params.id);
+  if (!d) return res.status(404).json({ error: $t('There is no such text') });
+  const body = typeof b.body === 'string' ? clipText(b.body, 200000) : d.body;
+  res.json(draftLinks(body, snapshot(), { picked: listParam(b.pages, 200), recorded: d.cites || [], title: body.match(/^#\s+(.+)$/m)?.[1]?.trim() || d.title }));
 });
 app.get('/api/drafts', (req, res) => res.json(listDrafts(String(req.query.q || ''))));
 app.get('/api/drafts/:id', (req, res) => { const d = readDraft(req.params.id); d ? res.json({ ...d, bibHeads: bibHeads() }) : res.status(404).json({ error: $t('There is no such text') }); });

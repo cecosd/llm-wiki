@@ -12,6 +12,7 @@ The program reads this file to show "What is new" before an update, so please ke
 - **Choose exactly what the text rests on.** Besides the areas and the topics, a graph shows the pages of the chosen areas: search them by title and click the ones the text must use. A chosen book brings its chapters, and a chosen concept brings the sources it cites. In a big area a general topic no longer spreads the text over hundreds of sources, and the cost estimate counts only the chosen pages.
 - **Your own kinds of text.** Settings → Kinds of text: a name, a description, the kind it starts from, the sections, the language and the usual creativity. They appear next to the five kinds.
 - **A file name for a blank document**, instead of "Untitled". The file name of any text can be changed later; its history and reviews move with it.
+- **The links of a text with the library, at any moment.** "Links" in the top bar of the editor opens a panel with a list and a graph: the cited sources (how often, which pages, in which part of the text) and the chapters the cited pages fall in, citations with no source in the library or no entry in the bibliography, the concepts, people and topics named in the text, and whether the pages chosen in the graph are used yet. It follows the text while you write, calls no model and saves nothing; "To the place" goes to each citation or mention in turn.
 - **An outline of the headings** on the left of the editor, as in Word or Google Docs: a click goes to the heading, and the one you are reading is marked.
 
 ### Changed
