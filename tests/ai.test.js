@@ -369,7 +369,7 @@ test(T('ai', 'Fiction: the creativity becomes the temperature, the story has no 
   const d = (await api(srv.port, 'GET', `/api/drafts/${r.json.id}`)).json;
   assert.equal(d.genre, 'story');
   assert.equal(d.creativity, 5);
-  assert.deepEqual(d.scope, { areas: ['Physics'], focus: [] }, 'the scope it was written with is kept');
+  assert.deepEqual(d.scope, { areas: ['Physics'], focus: [], pages: [] }, 'the scope it was written with is kept');
   assert.ok(d.bibHeads.includes('Based on') && d.bibHeads.includes('Библиография'), 'the editor learns the bibliography headings of every language');
   const [story, list] = d.body.split(/^## Based on\s*$/m);
   assert.ok(list, 'there is a “Based on” section');

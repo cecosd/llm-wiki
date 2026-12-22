@@ -7,6 +7,21 @@ The program reads this file to show "What is new" before an update, so please ke
 
 ## [Unreleased]
 
+### Added
+- **Your texts first, then a new text step by step.** "Write with the wiki" opens with the list of your texts. "New text" goes through four steps: the kind of text, the topic, what goes in, and the volume, creativity and sample sentences.
+- **Choose exactly what the text rests on.** Besides the areas and the topics, a graph shows the pages of the chosen areas: search them by title and click the ones the text must use. A chosen book brings its chapters, and a chosen concept brings the sources it cites. In a big area a general topic no longer spreads the text over hundreds of sources, and the cost estimate counts only the chosen pages.
+- **Your own kinds of text.** Settings → Kinds of text: a name, a description, the kind it starts from, the sections, the language and the usual creativity. They appear next to the five kinds.
+- **A file name for a blank document**, instead of "Untitled". The file name of any text can be changed later; its history and reviews move with it.
+- **An outline of the headings** on the left of the editor, as in Word or Google Docs: a click goes to the heading, and the one you are reading is marked.
+
+### Changed
+- **Writing without distractions.** While a text is open, the menu of the library is hidden; "Back" at the top left saves and returns to the list.
+- **Saved on every change.** The text saves itself a moment after each change; a version goes to the history at most every 10 minutes, and on every Ctrl+S.
+- **Help from the AI** is a round button at the bottom right that opens a panel on the right, instead of a card above the text.
+
+### Fixed
+- The toolbar of a paragraph sits above the paragraph and no longer covers its first line.
+
 ## [2.3.2] - 2026-11-22
 
 ### Added

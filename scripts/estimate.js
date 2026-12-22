@@ -13,7 +13,7 @@ import path from 'node:path';
 import { ROOT, EXTRACTED, RAW, wikiPages, ingestState, normRaw, rel, extractLinks } from './lib.js';
 import { effectiveModels, PATH_LEVELS, legacySources } from './agent.js';
 import { costInputs, groundingOf } from './improve.js';
-import { classifyPrompt } from './areas.js';
+import { classifyPrompt, scopeFilter } from './areas.js';
 import { LENGTHS } from './write.js';
 import { $t } from './i18n.js';
 import { aiConfig } from './providers.js';
@@ -56,6 +56,14 @@ const scanPagesOf = (b) => {
 };
 const claudeMdTokens = () => readTokens(path.join(ROOT, 'CLAUDE.md'));
 const wikiTokens = () => wikiPages().reduce((n, p) => n + tokensOf(p.content), 0);
+// Writing with pages chosen one by one (the graph in "Write with the wiki"): only they, their chapters and sources and
+// index.md are read, not the whole wiki. null without such a choice.
+function scopedWikiTokens(b) {
+  if (!Array.isArray(b.pages) || !b.pages.length) return null;
+  const all = wikiPages(), list = (v) => [].concat(v || []).map(String);
+  const keep = scopeFilter(all, { areas: list(b.areas), focus: list(b.focus), pages: list(b.pages) });
+  return all.reduce((n, p) => n + (p.slug === 'index' || keep(p) ? tokensOf(p.content) : 0), 0);
+}
 
 // The average context per step once the window of Claude Code (200K) is full: it grows, gets compacted and grows again
 const SYNTH_CONTEXT = 150000;
@@ -198,7 +206,7 @@ function pipelineEstimate(kind, b, settings) {
     if (!PATH_LEVELS[b.level]) return { ok: false, error: $t('Unknown level.') };
     const words = kind === 'write' ? writeWords(b) : 0;
     title = kind === 'path' ? $t('Learning path') : $t('Writing with {ai}');
-    parts = [callCost(lvl, Math.min(budget, wikiTokens()) + 1600 + tokensOf(b.topic || b.q), kind === 'write' ? words * 2.4 + 700 : 2500)];
+    parts = [callCost(lvl, Math.min(budget, (kind === 'write' ? scopedWikiTokens(b) : null) ?? wikiTokens()) + 1600 + tokensOf(b.topic || b.q), kind === 'write' ? words * 2.4 + 700 : 2500)];
   } else if (kind === 'review') {
     if (!PATH_LEVELS[b.level]) return { ok: false, error: $t('Unknown level.') };
     const s = reviewSize(b);
@@ -320,7 +328,8 @@ export function estimate(kind, body = {}, { settings } = {}) {
   } else if (kind === 'path' || kind === 'write') {
     const L = PATH_LEVELS[b.level];
     if (!L) return { ok: false, error: $t('Unknown level.') };
-    const reads = wikiTokens() * DEPTH_FRAC[L.depth];
+    const scoped = kind === 'write' ? scopedWikiTokens(b) : null;
+    const reads = scoped != null ? Math.min(wikiTokens() * DEPTH_FRAC[L.depth], scoped * 1.2) : wikiTokens() * DEPTH_FRAC[L.depth];
     const words = kind === 'write' ? writeWords(b) : 0;
     title = kind === 'path' ? $t('Learning path') : $t('Writing with {ai}');
     parts = [runCost({ model: L.model, promptTokens: 1500 + tokensOf(b.topic || b.q), reads, out: kind === 'write' ? words * 2.4 + 700 : 3000, turns: kind === 'write' ? L.maxTurns / 2 : DEPTH_TURNS[L.depth] })];
